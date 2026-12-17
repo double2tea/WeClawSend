@@ -1,0 +1,30 @@
+name: WeClaw beta build 60 test
+
+on:
+  push:
+    branches:
+      - test/weclaw-inbox-mcp
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac-beta:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test
+        run: ./scripts/test.sh
+      - name: Build and validate macOS installer
+        run: ./scripts/release.sh
+      - name: Save beta test bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: WeClaw-Send-2.7.0-build60-test
+          path: |
+            dist/WeClaw-Send-macOS26.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7

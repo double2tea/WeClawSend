@@ -6,7 +6,7 @@
 
 <p align="center"><strong>把 Mac、Premiere、Final Cut Pro 和 DaVinci 的文件直接发到微信。</strong></p>
 
-<p align="center">原生 macOS 菜单栏应用 · 可独立登录，也可复用 OpenClaw 的微信登录</p>
+<p align="center">原生 macOS 菜单栏应用 · 微信扫码登录</p>
 
 <p align="center">
   <a href="https://github.com/double2tea/WeClawSend/releases">下载最新版</a> ·
@@ -29,7 +29,7 @@
 1. 从 [Releases](https://github.com/double2tea/WeClawSend/releases) 下载 DMG 或 ZIP，把 App 放进“应用程序”。
 
    2.6.0 起需要 macOS 26+。2.5.x 用户须手动下载安装新版；新版 ZIP 名称为 `WeClaw-Send-macOS26.zip`，旧版内置更新会提示缺少旧名称附件。macOS 14/15 用户请继续使用 2.5.4。
-2. 点击菜单栏纸飞机，在设置中扫码登录微信；已经使用 OpenClaw，也可以把登录方式切到 OpenClaw。
+2. 点击菜单栏纸飞机，在设置中扫码登录微信。由旧版 OpenClaw 登录方式升级时，需要重新扫码。
 3. 拖入文件，或点击面板选择文件。
 
 项目没有 Apple Developer ID，发布包使用 ad-hoc 签名。第一次打开若被系统拦截，请在“系统设置 → 隐私与安全性”中选择“仍要打开”。
@@ -44,7 +44,6 @@
 - 发送任务列表里，图片、视频和 PDF 显示内容缩略图，其它文件用类型图标；点缩略图或按空格预览，连按文件名在 Finder 中显示；右键菜单栏图标可打开、进入设置或退出
 - 保留最近 20 条记录
 - 可将微信里的 `.mp4` 附件名显示为 `.m4v`，不修改本地文件
-- 可只读复用 OpenClaw 官方微信插件的登录；多个账号由你明确选择
 - 支持登录时启动；空闲 30 秒后自动收起
 
 <p align="center">
@@ -114,7 +113,11 @@
 
 WeClaw Send 不设自有文件中转服务器，不会向开发者上传文件。文件仅通过微信官方 ClawBot API 发送至用户本人的微信 ClawBot；登录凭据、偏好设置和传输记录保存在本机。
 
-选择 OpenClaw 登录时，WeClaw Send 只读取 `~/.openclaw/openclaw-weixin` 中当前账号和会话信息，不复制或修改这些文件，也不收取微信消息。OpenClaw 需要保持运行，以便微信回复后更新会话。
+## 微信收件箱（开发版）
+
+单击主面板的收件箱图标，开启「在本机收件」，在微信里向已绑定的 ClawBot 发送附件。普通文件保留安全的原文件名；图片、视频和语音保存微信实际投递的媒体，不承诺是原画质。可以在 Finder 中查看或加入文件篮；不会自动发送。单件上限是 512 MiB，文件保存在本机应用数据目录，关闭收件保留已收文件。勿对该目录设置自动发送规则。微信未投递到 Bot 的内容无法补拉，不支持历史聊天，批量素材建议以一个 ZIP 附件发送。
+
+旧版复用 OpenClaw 登录的用户须重新扫码。升级时暂停文件夹监控并将旧发送计划标为需要确认；不会读取、复制或删除 OpenClaw 的账号资料。原来就在本 App 内扫码的用户保留本机登录。
 
 ## Premiere、Final Cut Pro 与 DaVinci
 
@@ -199,6 +202,10 @@ MP4/M4V 显示名由设置「发送时 .mp4 显示为 .m4v」处理。
 调用示例、字段和错误码见 [集成文档](docs/INTEGRATION.md)。
 
 本地接口还支持创建、查看和管理延时发送计划。`POST /send` 默认保持立即发送，也可在设置中改为先加入最近文件篮，由用户确认后发送；计划接口不受此开关影响。
+
+### MCP（开发版）
+
+在同一台 Mac 上，本机 MCP 可以查状态、获取已保存的收件附件路径，并把文件放进「MCP 待确认」篮。提供 ChatGPT 桌面版、Claude Desktop、WorkBuddy、Antigravity 专用入口；其它 Agent 可复制配置。直发默认关闭。[配置与验收](docs/WECLAW-MCP.md)
 
 ## 本地开发
 

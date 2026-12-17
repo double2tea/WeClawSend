@@ -105,6 +105,17 @@ final class AppModel: ObservableObject {
         return channel
     }
 
+    private let weChatInbox = WeChatInboxStore()
+    @Published private(set) var mcpAllowDirectSend = UserDefaults.standard.bool(forKey: AppSettings.mcpAllowDirectSendKey)
+    @Published private(set) var mcpInstallNotice: String?
+    @Published private(set) var isInstallingMCP = false
+    @Published private(set) var inboxEnabled = UserDefaults.standard.bool(forKey: AppSettings.weChatInboxEnabledKey)
+    @Published private(set) var inboxItems: [WeChatInboxItem] = []
+    @Published private(set) var inboxConnectionNotice: String?
+    @Published var showsInbox = false
+    private var inboxPollTask: Task<Void, Never>?
+    private var inboxDownloadTask: Task<Void, Never>?
+
     let fileBaskets = FileBasketStore()
     let folderWatchStore = FolderWatchStore()
 
@@ -126,10 +137,6 @@ final class AppModel: ObservableObject {
     @Published var needsVerificationCode = false
     @Published var verificationCode = ""
     @Published var isLoggingIn = false
-    @Published private(set) var weChatCredentialSource = AppSettings.weChatCredentialSource
-    @Published private(set) var openClawAccounts: [OpenClawAccount] = []
-    @Published private(set) var selectedOpenClawAccountID = AppSettings.openClawAccountID ?? ""
-    @Published private(set) var isLoadingOpenClawAccounts = false
     @Published var autoRenameMP4ToM4V = UserDefaults.standard.bool(forKey: AppSettings.autoRenameMP4Key)
     @Published var cdnUploadUsesSystemProxy = AppSettings.cdnUploadUsesSystemProxy
     @Published var sendSizeLimit = AppSettings.sendSizeLimit
@@ -193,8 +200,6 @@ final class AppModel: ObservableObject {
     private var serverStateTask: Task<Void, Never>?
     private var serviceMonitorTask: Task<Void, Never>?
     private var loginTask: Task<Void, Never>?
-    private var credentialSourceTask: Task<Void, Never>?
-    private var credentialSourceRevision: UInt64 = 0
     private var transientNoticeTask: Task<Void, Never>?
     private var diagnosticExportTask: Task<Void, Never>?
     private var sendResultNotificationTask: Task<Void, Never>?
@@ -221,6 +226,10 @@ final class AppModel: ObservableObject {
     )
 
     init() {
+        if AppSettings.requiresIndependentWeChatLogin {
+            folderWatchEnabled = false
+            UserDefaults.standard.set(false, forKey: AppSettings.folderWatchEnabledKey)
+        }
         cliInstallStatus = CLIInstaller.installFromApplication()
         var shouldPersistLegacyTransfers = false
         if let data = UserDefaults.standard.data(forKey: recentTransfersKey) {
@@ -262,11 +271,8 @@ final class AppModel: ObservableObject {
                 presentedError = "迁移登录时启动设置失败：\(error.localizedDescription)"
             }
             refreshLaunchAtLogin()
-            if weChatCredentialSource == .openClaw {
-                await refreshOpenClawAccounts()
-            } else {
-                await refreshServices()
-            }
+            await refreshServices()
+            restartInboxTasks()
         }
         Task { [weak self] in
             guard let self else { return }
@@ -293,6 +299,7 @@ final class AppModel: ObservableObject {
             || presentedError != nil
             || pendingSendSelection != nil
             || showsServices
+            || showsInbox
     }
 
     func previewURLs(for selection: QueueSelection) -> [URL] {
@@ -1265,92 +1272,97 @@ final class AppModel: ObservableObject {
         retryWaitingWatchedFilesIfPossible()
     }
 
-    func setWeChatCredentialSource(_ source: WeChatCredentialSource) {
-        guard source != weChatCredentialSource else { return }
-        credentialSourceTask?.cancel()
-        credentialSourceRevision += 1
-        let revision = credentialSourceRevision
-        cancelWeChatLogin()
-        weChatCredentialSource = source
-        UserDefaults.standard.set(source.rawValue, forKey: AppSettings.weChatCredentialSourceKey)
-        credentialSourceTask = Task { [weak self] in
-            guard let self else { return }
-            if source == .openClaw {
-                await refreshOpenClawAccounts()
-                return
-            }
-            await runtime.weChat.setCredentialSource(
-                .weClawSend,
-                openClawAccountID: nil,
-                revision: revision
-            )
-            guard !Task.isCancelled,
-                  credentialSourceRevision == revision,
-                  weChatCredentialSource == source else { return }
-            await refreshServices()
-        }
+    func setInboxEnabled(_ enabled: Bool) {
+        inboxEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: AppSettings.weChatInboxEnabledKey)
+        restartInboxTasks()
     }
 
-    func selectOpenClawAccount(_ accountID: String) {
-        guard weChatCredentialSource == .openClaw,
-              accountID != selectedOpenClawAccountID else { return }
-        credentialSourceTask?.cancel()
-        credentialSourceRevision += 1
-        let revision = credentialSourceRevision
-        selectedOpenClawAccountID = accountID
-        UserDefaults.standard.set(accountID, forKey: AppSettings.openClawAccountIDKey)
-        credentialSourceTask = Task { [weak self] in
-            guard let self else { return }
-            await runtime.weChat.setCredentialSource(
-                .openClaw,
-                openClawAccountID: accountID,
-                revision: revision
-            )
-            guard !Task.isCancelled,
-                  credentialSourceRevision == revision,
-                  weChatCredentialSource == .openClaw,
-                  selectedOpenClawAccountID == accountID else { return }
-            await refreshServices()
-        }
-    }
-
-    func refreshOpenClawAccounts() async {
-        guard weChatCredentialSource == .openClaw else { return }
-        let revision = credentialSourceRevision
-        isLoadingOpenClawAccounts = true
-        defer { isLoadingOpenClawAccounts = false }
-        do {
-            let accounts = try await runtime.weChat.availableOpenClawAccounts()
-            guard !Task.isCancelled,
-                  credentialSourceRevision == revision,
-                  weChatCredentialSource == .openClaw else { return }
-            openClawAccounts = accounts
-            if !accounts.contains(where: { $0.id == selectedOpenClawAccountID }) {
-                if accounts.count == 1, let accountID = accounts.first?.id {
-                    selectedOpenClawAccountID = accountID
-                    UserDefaults.standard.set(accountID, forKey: AppSettings.openClawAccountIDKey)
-                } else {
-                    selectedOpenClawAccountID = ""
-                    UserDefaults.standard.removeObject(forKey: AppSettings.openClawAccountIDKey)
+    private func restartInboxTasks() {
+        inboxPollTask?.cancel()
+        inboxDownloadTask?.cancel()
+        let previousPoll = inboxPollTask
+        let previousDownload = inboxDownloadTask
+        inboxItems = weChatInbox.items()
+        inboxConnectionNotice = nil
+        guard inboxEnabled else { return }
+        inboxPollTask = Task { [weak self, service = runtime.weChat] in
+            await previousPoll?.value
+            while !Task.isCancelled {
+                do {
+                    try await service.pollInbox()
+                    guard !Task.isCancelled else { return }
+                    self?.inboxConnectionNotice = nil
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    if let error = error as? WeChatError, case .notLoggedIn = error {
+                        self?.inboxConnectionNotice = "扫码连接后开始收件"
+                    } else {
+                        self?.inboxConnectionNotice = "微信收件暂时不可用，正在重试"
+                    }
+                    try? await Task.sleep(for: .seconds(5))
                 }
             }
-            await runtime.weChat.setCredentialSource(
-                .openClaw,
-                openClawAccountID: selectedOpenClawAccountID.isEmpty ? nil : selectedOpenClawAccountID,
-                revision: revision
-            )
-            guard !Task.isCancelled,
-                  credentialSourceRevision == revision,
-                  weChatCredentialSource == .openClaw else { return }
-            await refreshServices()
-        } catch {
-            guard !Task.isCancelled,
-                  credentialSourceRevision == revision,
-                  weChatCredentialSource == .openClaw else { return }
-            openClawAccounts = []
-            weChatStatus = .offline
-            presentedError = error.localizedDescription
         }
+        inboxDownloadTask = Task { [weak self, service = runtime.weChat, store = weChatInbox] in
+            await previousDownload?.value
+            while !Task.isCancelled {
+                let entries = await Task.detached(priority: .utility) { store.items() }.value
+                guard !Task.isCancelled else { return }
+                if self?.inboxItems != entries { self?.inboxItems = entries }
+                let account = await service.accountID()
+                guard let item = entries.reversed().first(where: {
+                    $0.account == account && !$0.saved && $0.failure == nil && $0.reference != nil
+                }) else {
+                    try? await Task.sleep(for: .seconds(1))
+                    continue
+                }
+                do {
+                    _ = try await store.download(item)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    var failed = item
+                    failed.failure = (error as? InboxFailure)?.localizedDescription ?? "无法保存附件，请重试"
+                    do { try store.write(failed) }
+                    catch { try? await Task.sleep(for: .seconds(5)) }
+                }
+            }
+        }
+    }
+
+    func retryInboxItem(_ item: WeChatInboxItem) {
+        guard inboxEnabled, let fresh = weChatInbox.items().first(where: { $0.id == item.id }),
+              !fresh.saved, fresh.failure != nil, fresh.reference != nil else { return }
+        var pending = fresh
+        pending.failure = nil
+        do {
+            try weChatInbox.write(pending)
+            inboxItems = weChatInbox.items()
+        } catch {
+            presentedError = "无法更新本机收件箱"
+        }
+    }
+
+    func revealInboxItem(_ item: WeChatInboxItem) {
+        let url = weChatInbox.fileURL(item)
+        guard item.saved, FileManager.default.fileExists(atPath: url.path) else {
+            presentedError = "本机副本已被移动或删除"
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func addInboxItemToBasket(_ item: WeChatInboxItem) {
+        let url = weChatInbox.fileURL(item)
+        guard shelfEnabled, item.saved,
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+            presentedError = "请启用文件篮，并确认本机副本仍存在"
+            return
+        }
+        let basket = fileBaskets.recentBasketID.flatMap { fileBaskets.basket(id: $0) } ?? fileBaskets.createBasket()
+        let count = basket.add(urls: [url])
+        fileBaskets.markRecent(id: basket.id)
+        showTransientNotice(count > 0 ? "已放入文件篮" : "文件已在文件篮中")
     }
 
     @discardableResult
@@ -2086,7 +2098,44 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func setMCPAllowDirectSend(_ enabled: Bool) {
+        mcpAllowDirectSend = enabled
+        UserDefaults.standard.set(enabled, forKey: AppSettings.mcpAllowDirectSendKey)
+    }
+
+    func copyMCPConfig() {
+        let clipboard = NSPasteboard.general
+        clipboard.clearContents()
+        mcpInstallNotice = clipboard.setString(AgentMCPInstaller.configSnippet(), forType: .string)
+            ? "已复制 MCP 配置。可在其它本机 Agent 手动添加"
+            : "未能写入剪贴板，请重试"
+    }
+
+    func installMCP(for host: WeClawMCPHost) {
+        guard !isInstallingMCP else { return }
+        isInstallingMCP = true
+        Task { [weak self] in
+            let message = await Task.detached(priority: .utility) {
+                do { return try AgentMCPInstaller.install(host) }
+                catch let error as AgentInstallError { return error.localizedDescription }
+                catch { return "无法写入配置，请检查权限或使用手动配置" }
+            }.value
+            self?.isInstallingMCP = false
+            self?.mcpInstallNotice = message
+        }
+    }
+
     private func handleLocalAPIRequest(_ request: SendRequest) async throws -> LocalAPISendOutcome {
+        if request.mcpMode == .direct {
+            guard mcpAllowDirectSend else {
+                throw BackendError.rejected("MCP 直发已关闭，请先入篮，或在 App 设置中授权")
+            }
+            let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+            let file = URL(fileURLWithPath: request.filePath).standardizedFileURL
+            guard (try? file.resourceValues(forKeys: keys)).map({
+                $0.isRegularFile == true && $0.isSymbolicLink != true
+            }) == true else { throw BackendError.rejected("请选择一个本机普通文件") }
+        }
         let fileURL = URL(fileURLWithPath: request.filePath)
         let decision = await runtime.fileIntakeArbiter.claim(
             fileURL: fileURL,
@@ -2104,7 +2153,12 @@ final class AppModel: ObservableObject {
 
         do {
             let outcome: LocalAPISendOutcome
-            if AppSettings.localAPISendBehavior == .direct {
+            let shouldSend = request.mcpMode == .direct
+                || (request.mcpMode == nil && AppSettings.localAPISendBehavior == .direct)
+            if shouldSend {
+                if request.mcpMode == .direct, !mcpAllowDirectSend {
+                    throw BackendError.rejected("MCP 直发已关闭")
+                }
                 outcome = .sent(try await runtime.coordinator.send(request))
             } else {
                 outcome = try addLocalAPIFileToBasket(request)
@@ -2139,8 +2193,22 @@ final class AppModel: ObservableObject {
             )
         }
 
-        let basket = fileBaskets.recentBasketID.flatMap { fileBaskets.basket(id: $0) }
-            ?? fileBaskets.createBasket()
+        let basket: ShelfModel
+        if request.mcpMode == .basket {
+            let existingID = UserDefaults.standard.string(forKey: AppSettings.mcpReviewBasketIDKey)
+                .flatMap { UUID(uuidString: $0) }
+            if let existingID, let existing = fileBaskets.basket(id: existingID) {
+                basket = existing
+            } else {
+                let created = fileBaskets.createBasket()
+                created.rename(to: "MCP 待确认")
+                UserDefaults.standard.set(created.id.uuidString, forKey: AppSettings.mcpReviewBasketIDKey)
+                basket = created
+            }
+        } else {
+            basket = fileBaskets.recentBasketID.flatMap { fileBaskets.basket(id: $0) }
+                ?? fileBaskets.createBasket()
+        }
         let alreadyPresent = basket.items.contains { $0.path == fileURL.path }
         if !alreadyPresent, basket.add(urls: [fileURL]) != 1 {
             throw BackendError.rejected("无法加入文件篮：\(fileURL.lastPathComponent)")
@@ -2172,6 +2240,8 @@ final class AppModel: ObservableObject {
     }
 
     func quit() {
+        inboxPollTask?.cancel()
+        inboxDownloadTask?.cancel()
         runtime.server.stop()
         NSApplication.shared.terminate(nil)
     }

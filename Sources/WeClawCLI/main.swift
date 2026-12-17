@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 private let usage = """
 用法：weclaw <命令>
@@ -10,13 +13,14 @@ private let usage = """
   reschedule <计划 ID> <秒数>     修改计划时间
   cancel <计划 ID>                取消计划
   send-now <计划 ID>              立即触发计划
+  mcp                             启动本机 MCP（stdio）
   help                            显示帮助
 
 命令成功时 JSON 输出到 stdout；错误 JSON 输出到 stderr，退出码非零。
 App 必须运行且在设置中启用本地接口。发送及定时计划会产生真实发送行为。
 """
 
-private struct CLIError: LocalizedError {
+struct CLIError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
 }
@@ -49,6 +53,9 @@ struct WeClawCLI {
         var path = ""
         var body: [String: Any]?
         switch command {
+        case "mcp" where args.count == 1:
+            await WeClawMCP.serve()
+            return
         case "status" where args.count == 1:
             path = "/health"
         case "send" where args.count == 2:
@@ -73,6 +80,17 @@ struct WeClawCLI {
         default:
             throw CLIError(message: usage)
         }
+        let (data, code) = try await localRequest(method: method, path: path, body: body)
+        guard (200..<300).contains(code) else {
+            FileHandle.standardError.write(data + Data("\n".utf8))
+            exit(1)
+        }
+        FileHandle.standardOutput.write(data + Data("\n".utf8))
+    }
+
+    static func localRequest(
+        method: String, path: String, body: [String: Any]? = nil, localOnly: Bool = false
+    ) async throws -> (Data, Int) {
         let port = ProcessInfo.processInfo.environment["WECLAW_CLI_PORT"] ?? "18790"
         guard let number = UInt16(port), number > 0 else { throw CLIError(message: "WECLAW_CLI_PORT 无效") }
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(number)\(path)")!)
@@ -82,12 +100,24 @@ struct WeClawCLI {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw CLIError(message: "无效的 HTTP 响应") }
-        guard (200..<300).contains(http.statusCode) else {
-            FileHandle.standardError.write(data + Data("\n".utf8))
-            exit(1)
+        let session: URLSession
+        if localOnly {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.connectionProxyDictionary = [:]
+            session = URLSession(configuration: configuration, delegate: NoMCPRedirects(), delegateQueue: nil)
+        } else {
+            session = .shared
         }
-        FileHandle.standardOutput.write(data + Data("\n".utf8))
+        defer { if localOnly { session.finishTasksAndInvalidate() } }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw CLIError(message: "无效的 HTTP 响应") }
+        return (data, http.statusCode)
     }
+}
+
+private final class NoMCPRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) { completionHandler(nil) }
 }

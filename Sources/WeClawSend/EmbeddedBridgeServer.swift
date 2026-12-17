@@ -219,6 +219,10 @@ private struct HTTPRequest: Sendable {
     let body: Data
 }
 
+private struct MCPSendOptions: Decodable {
+    let mode: MCPSendMode
+}
+
 private struct ScheduledSendCreatePayload: Decodable {
     let items: [SendRequest]
     let scheduledAt: String?
@@ -462,10 +466,24 @@ private final class HTTPConnectionHandler: @unchecked Sendable {
             return
         }
 
-        if request.method == "POST", request.path == "/send" {
+        if request.method == "POST", ["/send", "/mcp/send"].contains(request.path) {
             requestTask = Task { [self] in
                 do {
-                    let payload = try JSONDecoder().decode(SendRequest.self, from: request.body)
+                    var payload = try JSONDecoder().decode(SendRequest.self, from: request.body)
+                    if request.path == "/mcp/send" {
+                        guard let sendHandler else {
+                            throw BackendError.rejected("MCP 发送需要 WeClaw Send App")
+                        }
+                        let options = try JSONDecoder().decode(MCPSendOptions.self, from: request.body)
+                        payload.mcpMode = options.mode
+                        // Never fall back to the legacy direct-send path.
+                        let mcpOutcome = try await sendHandler(payload)
+                        switch mcpOutcome {
+                        case let .sent(result): sendJSON(status: 200, value: result)
+                        case let .addedToBasket(result): sendJSON(status: 200, value: result)
+                        }
+                        return
+                    }
                     let outcome: LocalAPISendOutcome
                     if let sendHandler {
                         outcome = try await sendHandler(payload)

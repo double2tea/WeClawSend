@@ -154,15 +154,11 @@ actor WeChatService {
     )
 
     private let store: WeChatCredentialStore
-    private let openClawStore: OpenClawCredentialStore
     private let session: URLSession
     private let directUploadSession: URLSession
     private let systemProxyIsEnabled: @Sendable () -> Bool
     private let contextRefreshTimeout: Duration
     private let submissionIntervalMilliseconds: Int64
-    private var credentialSource: WeChatCredentialSource
-    private var openClawAccountID: String?
-    private var credentialSourceRevision: UInt64 = 0
     private var credentials: WeChatCredentials?
     private var credentialsValidated = false
     private var credentialLoadError: String?
@@ -174,9 +170,6 @@ actor WeChatService {
 
     init(
         store: WeChatCredentialStore = WeChatCredentialStore(),
-        openClawStore: OpenClawCredentialStore = OpenClawCredentialStore(),
-        credentialSource: WeChatCredentialSource = AppSettings.weChatCredentialSource,
-        openClawAccountID: String? = AppSettings.openClawAccountID,
         session: URLSession = .shared,
         directUploadSession: URLSession = WeChatService.makeDirectUploadSession(),
         systemProxyIsEnabled: @escaping @Sendable () -> Bool = { SystemProxyDetector.isEnabled() },
@@ -184,9 +177,6 @@ actor WeChatService {
         submissionIntervalMilliseconds: Int64 = WeChatService.submissionIntervalMilliseconds
     ) {
         self.store = store
-        self.openClawStore = openClawStore
-        self.credentialSource = credentialSource
-        self.openClawAccountID = openClawAccountID
         self.session = session
         self.directUploadSession = directUploadSession
         self.systemProxyIsEnabled = systemProxyIsEnabled
@@ -204,9 +194,6 @@ actor WeChatService {
         submissionIntervalMilliseconds: Int64 = WeChatService.submissionIntervalMilliseconds
     ) {
         self.store = store
-        self.openClawStore = OpenClawCredentialStore()
-        self.credentialSource = .weClawSend
-        self.openClawAccountID = nil
         self.session = session
         self.directUploadSession = directUploadSession
         self.systemProxyIsEnabled = systemProxyIsEnabled
@@ -222,63 +209,15 @@ actor WeChatService {
         return URLSession(configuration: configuration)
     }
 
-    /// OpenClaw 模式每次从它的只读状态文件刷新，独立登录模式只在尚未加载时读取。
     func bootstrapCredentials() async {
-        if credentialSource == .weClawSend, credentials != nil { return }
-        let store = self.store
-        let openClawStore = self.openClawStore
-        let source = credentialSource
-        let accountID = openClawAccountID
-        let result = await Task.detached(priority: .userInitiated) { () -> Result<WeChatCredentials?, Error> in
-            do {
-                switch source {
-                case .weClawSend:
-                    if let loaded = try store.load() {
-                        return .success(loaded)
-                    }
-                    return .success(try store.loadLegacyOnly())
-                case .openClaw:
-                    return .success(try openClawStore.load(accountID: accountID))
-                }
-            } catch {
-                return .failure(error)
-            }
-        }.value
-        guard source == credentialSource, accountID == openClawAccountID else { return }
-        switch result {
-        case let .success(loaded):
-            if credentials != loaded {
-                credentialsValidated = false
-            }
-            credentials = loaded
+        guard credentials == nil, !AppSettings.requiresIndependentWeChatLogin else { return }
+        do {
+            credentials = try store.load() ?? store.loadLegacyOnly()
             credentialLoadError = nil
-        case let .failure(error):
-            credentials = nil
+        } catch {
             credentialsValidated = false
             credentialLoadError = error.localizedDescription
         }
-    }
-
-    func setCredentialSource(
-        _ source: WeChatCredentialSource,
-        openClawAccountID: String?,
-        revision: UInt64
-    ) async {
-        guard revision >= credentialSourceRevision else { return }
-        credentialSourceRevision = revision
-        credentialSource = source
-        self.openClawAccountID = openClawAccountID
-        credentials = nil
-        credentialsValidated = false
-        credentialLoadError = nil
-        await bootstrapCredentials()
-    }
-
-    func availableOpenClawAccounts() async throws -> [OpenClawAccount] {
-        let openClawStore = self.openClawStore
-        return try await Task.detached(priority: .userInitiated) {
-            try openClawStore.accounts()
-        }.value
     }
 
     func accountID() -> String? {
@@ -287,7 +226,7 @@ actor WeChatService {
 
     func accountPresenceIdentity() -> WeChatAccountPresenceIdentity? {
         guard credentialsValidated, let credentials else { return nil }
-        return WeChatAccountPresenceIdentity(userID: credentials.userID, source: credentialSource)
+        return WeChatAccountPresenceIdentity(userID: credentials.userID, source: .weClawSend)
     }
 
     func isConnected() -> Bool {
@@ -327,9 +266,6 @@ actor WeChatService {
     }
 
     func startLogin() async throws -> String {
-        guard credentialSource == .weClawSend else {
-            throw WeChatError.login("OpenClaw 模式的微信登录由 OpenClaw 管理")
-        }
         await bootstrapCredentials()
         let endpoint = try Self.endpoint(
             baseURL: Self.loginBaseURL,
@@ -407,6 +343,7 @@ actor WeChatService {
         case "confirmed":
             let confirmed = try response.credentials(defaultBaseURL: Self.loginBaseURL)
             try store.save(confirmed)
+            AppSettings.completeIndependentWeChatLogin()
             credentials = confirmed
             credentialsValidated = false
             credentialLoadError = nil
@@ -798,18 +735,9 @@ actor WeChatService {
         credentials: WeChatCredentials,
         requiresNewToken: Bool = true
     ) async throws -> String {
-        let source = credentialSource
         return try await withThrowingTaskGroup(of: String.self) { group in
             group.addTask { [self] in
-                switch source {
-                case .weClawSend:
-                    try await pollForFreshContextToken(
-                        credentials: credentials,
-                        requiresNewToken: requiresNewToken
-                    )
-                case .openClaw:
-                    try await pollForOpenClawContextToken(credentials: credentials)
-                }
+                try await pollForFreshContextToken(credentials: credentials, requiresNewToken: requiresNewToken)
             }
             group.addTask { [contextRefreshTimeout] in
                 try await Task.sleep(for: contextRefreshTimeout)
@@ -823,81 +751,73 @@ actor WeChatService {
         }
     }
 
-    private func pollForOpenClawContextToken(credentials: WeChatCredentials) async throws -> String {
-        let openClawStore = self.openClawStore
-        let accountID = openClawAccountID
-        while true {
-            try Task.checkCancellation()
-            let refreshed: WeChatCredentials
-            do {
-                refreshed = try await Task.detached(priority: .userInitiated) {
-                    try openClawStore.load(accountID: accountID)
-                }.value
-            } catch OpenClawCredentialsError.contextTokensBeingUpdated {
-                try await Task.sleep(for: .milliseconds(200))
-                continue
-            }
-            guard credentialSource == .openClaw,
-                  accountID == openClawAccountID,
-                  refreshed.botToken == credentials.botToken,
-                  refreshed.botID == credentials.botID,
-                  refreshed.baseURL == credentials.baseURL,
-                  refreshed.userID == credentials.userID else {
-                throw OpenClawCredentialsError.credentialsChanged
-            }
-            if let contextToken = refreshed.contextToken,
-               !contextToken.isEmpty,
-               contextToken != credentials.contextToken {
-                self.credentials = refreshed
-                return contextToken
-            }
-            try await Task.sleep(for: .seconds(1))
-        }
+    // Binding, send recovery and the inbox share one serialized stream and cursor.
+    private var updatesInFlight = false
+
+    func pollInbox() async throws {
+        await bootstrapCredentials()
+        guard let credentials else { throw WeChatError.notLoggedIn }
+        try await pollInboundRound(expected: credentials)
     }
 
     private func pollForFreshContextToken(
-        credentials: WeChatCredentials,
+        credentials original: WeChatCredentials,
         requiresNewToken: Bool
     ) async throws -> String {
-        let endpoint = try Self.endpoint(
-            baseURL: credentials.baseURL,
-            path: "ilink/bot/getupdates"
-        )
-        var buffer = credentials.getUpdatesBuffer ?? ""
         while true {
             try Task.checkCancellation()
-            let response: GetUpdatesResponse
-            do {
-                response = try await post(
-                    endpoint,
-                    body: GetUpdatesRequest(buffer: buffer, baseInfo: Self.baseInfo),
-                    token: credentials.botToken,
-                    timeout: 45
-                )
-            } catch let error as URLError where error.code == .timedOut {
-                continue
+            guard let current = credentials, current.botID == original.botID,
+                  current.botToken == original.botToken, current.userID == original.userID,
+                  current.baseURL == original.baseURL else { throw WeChatError.notLoggedIn }
+            if let token = current.contextToken, !token.isEmpty,
+               !requiresNewToken || token != original.contextToken { return token }
+            try await pollInboundRound(expected: original)
+        }
+    }
+
+    private func pollInboundRound(expected: WeChatCredentials) async throws {
+        if updatesInFlight {
+            try await Task.sleep(for: .milliseconds(150))
+            return
+        }
+        updatesInFlight = true
+        defer { updatesInFlight = false }
+        guard let current = credentials, current.botID == expected.botID,
+              current.botToken == expected.botToken, current.userID == expected.userID,
+              current.baseURL == expected.baseURL else { throw WeChatError.notLoggedIn }
+        let endpoint = try Self.endpoint(baseURL: current.baseURL, path: "ilink/bot/getupdates")
+        let response: GetUpdatesResponse
+        do {
+            response = try await post(
+                endpoint, body: GetUpdatesRequest(buffer: current.getUpdatesBuffer ?? "", baseInfo: Self.baseInfo),
+                token: current.botToken, timeout: 45
+            )
+        } catch let error as URLError where error.code == .timedOut {
+            return
+        }
+        try Task.checkCancellation()
+        guard credentials == current else { throw WeChatError.notLoggedIn }
+        try response.validate()
+        let messages = (response.messages ?? []).filter {
+            $0.fromUserID == current.userID && ($0.messageType == nil || $0.messageType == 1)
+        }
+        if UserDefaults.standard.bool(forKey: AppSettings.weChatInboxEnabledKey) {
+            for message in messages {
+                try WeChatInboxStore().stage(message, account: current.botID)
             }
-            try response.validate()
-            if let nextBuffer = response.buffer {
-                buffer = nextBuffer
-            }
-            let newestMessage = response.messages?.reduce(nil as InboundMessage?) { newest, message in
-                guard message.fromUserID == credentials.userID,
-                      let contextToken = message.contextToken,
-                      !contextToken.isEmpty,
-                      (!requiresNewToken || contextToken != credentials.contextToken) else {
-                    return newest
-                }
-                guard let newest else { return message }
-                return message.isNewer(than: newest) ? message : newest
-            }
-            guard let contextToken = newestMessage?.contextToken else {
-                continue
-            }
-            let refreshed = credentials.refreshingContext(token: contextToken, buffer: buffer)
+        }
+        let newest = messages.filter { !($0.contextToken ?? "").isEmpty }.reduce(nil as InboundMessage?) {
+            guard let previous = $0 else { return $1 }
+            return $1.isNewer(than: previous) ? $1 : previous
+        }
+        let cursor = response.buffer.flatMap { $0.isEmpty ? nil : $0 } ?? current.getUpdatesBuffer
+        let refreshed = current.refreshingContext(token: newest?.contextToken ?? current.contextToken, buffer: cursor)
+        if refreshed != current {
             try store.save(refreshed)
-            self.credentials = refreshed
-            return contextToken
+            credentials = refreshed
+        }
+        if (response.messages ?? []).isEmpty {
+            try await Task.sleep(for: .milliseconds(250))
         }
     }
 
@@ -1071,30 +991,6 @@ private struct GetUpdatesResponse: Decodable {
             let detail = errorMessage ?? "ret=\(result ?? 0), errcode=\(errorCode ?? 0)"
             throw WeChatError.api("刷新微信会话失败：\(detail)")
         }
-    }
-}
-
-private struct InboundMessage: Decodable {
-    let fromUserID: String?
-    let sequence: Int64?
-    let createTimeMilliseconds: Int64?
-    let contextToken: String?
-
-    enum CodingKeys: String, CodingKey {
-        case fromUserID = "from_user_id"
-        case sequence = "seq"
-        case createTimeMilliseconds = "create_time_ms"
-        case contextToken = "context_token"
-    }
-
-    func isNewer(than other: Self) -> Bool {
-        if sequence != other.sequence {
-            return (sequence ?? .min) > (other.sequence ?? .min)
-        }
-        if createTimeMilliseconds != other.createTimeMilliseconds {
-            return (createTimeMilliseconds ?? .min) > (other.createTimeMilliseconds ?? .min)
-        }
-        return true
     }
 }
 

@@ -13,6 +13,19 @@ swiftc -parse-as-library \
     -o "$TEST_DIR/cli-installer-checks"
 "$TEST_DIR/cli-installer-checks"
 
+swiftc -parse-as-library \
+    "$ROOT/Sources/WeClawSend/CLIInstaller.swift" \
+    "$ROOT/Sources/WeClawSend/AgentMCPInstaller.swift" \
+    "$ROOT/Tests/MCPInstallerChecks/main.swift" \
+    -o "$TEST_DIR/mcp-installer-checks"
+"$TEST_DIR/mcp-installer-checks"
+
+swiftc -parse-as-library \
+    "$ROOT/Sources/WeClawCLI/MCPInbox.swift" \
+    "$ROOT/Tests/MCPInboxChecks/main.swift" \
+    -o "$TEST_DIR/mcp-inbox-checks"
+"$TEST_DIR/mcp-inbox-checks"
+
 python3 -m unittest discover \
     -s "$ROOT/Tests/DaVinciPluginChecks" \
     -p 'test_*.py'
@@ -82,6 +95,7 @@ swiftc \
     "$ROOT/Sources/WeClawSend/NotchDropController.swift" \
     "$ROOT/Sources/WeClawSend/WeChatCredentials.swift" \
     "$ROOT/Sources/WeClawSend/WeChatCrypto.swift" \
+    "$ROOT/Sources/WeClawSend/WeChatInbox.swift" \
     "$ROOT/Sources/WeClawSend/ScheduledSendPlan.swift" \
     "$ROOT/Sources/WeClawSend/WeChatService.swift" \
     "$ROOT/Sources/WeClawSend/SendCoordinator.swift" \

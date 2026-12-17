@@ -62,7 +62,9 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if model.showsServices {
+            if model.showsInbox {
+                WeChatInboxView(model: model)
+            } else if model.showsServices {
                 ServicesView(model: model)
                     .transition(
                         reduceMotion
@@ -240,6 +242,15 @@ struct ContentView: View {
             Circle()
                 .fill(headerStatusColor)
                 .frame(width: 6, height: 6)
+            Button {
+                model.showsInbox = true
+            } label: {
+                Image(systemName: "tray.and.arrow.down")
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(.plain)
+            .help("微信收件箱")
+            .accessibilityLabel("微信收件箱")
             if model.shelfEnabled {
                 Menu {
                     if fileBaskets.baskets.isEmpty {

@@ -221,11 +221,7 @@ struct ServicesView: View {
             Spacer(minLength: 8)
             Button {
                 Task {
-                    if model.weChatCredentialSource == .openClaw {
-                        await model.refreshOpenClawAccounts()
-                    } else {
-                        await model.refreshServices()
-                    }
+                    await model.refreshServices()
                     async let updates: Void = model.refreshAllUpdateStatuses(forceRefresh: true)
                     _ = await updates
                 }
@@ -271,14 +267,7 @@ struct ServicesView: View {
                             .truncationMode(.middle)
                     }
                     Spacer(minLength: 6)
-                    if model.weChatCredentialSource == .openClaw {
-                        Button("刷新") {
-                            Task { await model.refreshOpenClawAccounts() }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .disabled(model.isLoadingOpenClawAccounts)
-                    } else if model.isLoggingIn || model.loginQRCodeContent != nil || model.needsVerificationCode {
+                    if model.isLoggingIn || model.loginQRCodeContent != nil || model.needsVerificationCode {
                         Button("取消") {
                             model.cancelWeChatLogin()
                         }
@@ -295,60 +284,7 @@ struct ServicesView: View {
 
                 Divider().opacity(0.35)
 
-                HStack(spacing: 8) {
-                    Text("登录方式")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Picker("登录方式", selection: Binding(
-                        get: { model.weChatCredentialSource },
-                        set: { model.setWeChatCredentialSource($0) }
-                    )) {
-                        ForEach(WeChatCredentialSource.allCases) { source in
-                            Text(source.title).tag(source)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 154)
-                }
-
-                if model.weChatCredentialSource == .openClaw {
-                    HStack(spacing: 8) {
-                        Text("OpenClaw 账号")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 8)
-                        if model.isLoadingOpenClawAccounts {
-                            ProgressView().controlSize(.mini)
-                        } else if model.openClawAccounts.isEmpty {
-                            Text("未发现")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(Brand.danger)
-                        } else {
-                            Picker("OpenClaw 账号", selection: Binding(
-                                get: { model.selectedOpenClawAccountID },
-                                set: { model.selectOpenClawAccount($0) }
-                            )) {
-                                ForEach(model.openClawAccounts) { account in
-                                    Text(account.userID).tag(account.id)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .controlSize(.small)
-                            .frame(maxWidth: 190)
-                        }
-                    }
-
-                    Text("登录和收取消息由 OpenClaw 管理；WeClaw Send 只共享当前账号发送文件。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if model.weChatCredentialSource == .weClawSend,
-                   let loginStep = model.loginStep {
+                if let loginStep = model.loginStep {
                     VStack(alignment: .leading, spacing: 5) {
                         loginStepRow(
                             number: 1,
@@ -377,8 +313,7 @@ struct ServicesView: View {
                     .transition(.opacity.combined(with: .offset(y: -4)))
                 }
 
-                if model.weChatCredentialSource == .weClawSend,
-                   let content = model.loginQRCodeContent,
+                if let content = model.loginQRCodeContent,
                    let image = qrCodeImage(content) {
                     VStack(spacing: 8) {
                         Image(nsImage: image)
@@ -425,7 +360,7 @@ struct ServicesView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .transition(.opacity.combined(with: .offset(y: 4)))
-                } else if model.weChatCredentialSource == .weClawSend, model.isLoggingIn {
+                } else if model.isLoggingIn {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
                         Text(model.loginMessage.isEmpty ? "正在生成二维码…" : model.loginMessage)
@@ -433,8 +368,10 @@ struct ServicesView: View {
                             .foregroundStyle(.secondary)
                     }
                     .transition(.opacity)
-                } else if model.weChatCredentialSource == .weClawSend, !model.weChatStatus.isOnline {
-                    Text("登录后可从菜单栏拖放文件发送到微信。")
+                } else if !model.weChatStatus.isOnline {
+                    Text(AppSettings.requiresIndependentWeChatLogin
+                         ? "旧版 OpenClaw 登录已停用，请重新扫码。自动投递已暂停，请核对账号后再开启。"
+                         : "登录后可从菜单栏拖放文件发送到微信。")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
                         .transition(.opacity)
@@ -714,6 +651,34 @@ struct ServicesView: View {
                     .disabled(model.isInstallingCLI || model.cliInstallStatus == .unavailable)
                     .controlSize(.small)
                 }
+
+                Divider().opacity(0.35).padding(.vertical, 6)
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("微信 MCP")
+                        .font(.system(size: 11, weight: .medium))
+                    Text(model.mcpInstallNotice ?? "选择一个本机客户端配置 WeClaw；其它 Agent 可复制配置。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                    let hostRows: [[WeClawMCPHost]] = [[.chatGPT, .claude], [.workBuddy, .antigravity]]
+                    ForEach(hostRows.indices, id: \.self) { row in
+                        HStack {
+                            ForEach(hostRows[row]) { host in
+                                Button(host.title) { model.installMCP(for: host) }
+                                    .disabled(model.isInstallingMCP)
+                                    .help("配置本机 \(host.title)")
+                            }
+                        }
+                    }
+                    Button("复制配置") { model.copyMCPConfig() }
+                        .help("复制 stdio JSON，不修改其它 Agent 的设置")
+                }
+                .controlSize(.small)
+                settingRow(
+                    icon: "paperplane",
+                    title: "允许 MCP 直接发送",
+                    subtitle: "默认关闭；关闭时 MCP 只能入篮，不会把文件发到微信",
+                    isOn: Binding(get: { model.mcpAllowDirectSend }, set: model.setMCPAllowDirectSend)
+                )
 
                 Text("菜单栏发送不依赖此接口。")
                     .font(.system(size: 10))
@@ -1152,9 +1117,6 @@ struct ServicesView: View {
     private var footer: some View {
         HStack {
             HStack(spacing: 6) {
-                if model.weChatCredentialSource == .openClaw {
-                    Text("共用 OpenClaw 微信登录")
-                }
                 Text("v\(model.appVersion)")
                     .onTapGesture(count: 2) {
                         guard NSEvent.modifierFlags.contains(.option) else { return }
@@ -1392,8 +1354,7 @@ struct ServicesView: View {
         }
         if case let .online(account) = model.weChatStatus {
             if let account, !account.isEmpty {
-                let source = model.weChatCredentialSource == .openClaw ? "OpenClaw" : "独立登录"
-                return "\(source) · 已连接 · \(account)"
+                return "扫码登录 · 已连接 · \(account)"
             }
             return "已连接"
         }

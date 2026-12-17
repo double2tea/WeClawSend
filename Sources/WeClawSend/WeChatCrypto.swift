@@ -159,6 +159,62 @@ enum WeChatCrypto {
             plaintextMD5: hasher.finalize().map { String(format: "%02x", $0) }.joined()
         )
     }
+    static func aes128ECBDecryptFile(
+        at source: URL, to destination: URL, key: Data, maxBytes: Int
+    ) throws -> EncryptedFileMetadata {
+        guard key.count == kCCKeySizeAES128 else { throw InboxFailure.invalidMedia }
+        var ref: CCCryptorRef?
+        let status = key.withUnsafeBytes {
+            CCCryptorCreate(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES),
+                CCOptions(kCCOptionECBMode | kCCOptionPKCS7Padding), $0.baseAddress,
+                key.count, nil, &ref)
+        }
+        guard status == kCCSuccess, let ref else { throw WeChatCryptoError.encryption(status) }
+        defer { CCCryptorRelease(ref) }
+        guard FileManager.default.createFile(atPath: destination.path, contents: nil,
+                                            attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let input = try FileHandle(forReadingFrom: source)
+        let output = try FileHandle(forWritingTo: destination)
+        defer { try? input.close(); try? output.close() }
+        var digest = Insecure.MD5()
+        var plaintextSize = 0
+        var ciphertextSize = 0
+        func write(_ bytes: Data, count: Int) throws {
+            plaintextSize += count
+            guard plaintextSize <= maxBytes else { throw InboxFailure.tooLarge }
+            let payload = bytes.prefix(count)
+            digest.update(data: payload)
+            try output.write(contentsOf: payload)
+        }
+        while let chunk = try input.read(upToCount: 1_048_576), !chunk.isEmpty {
+            try Task.checkCancellation()
+            ciphertextSize += chunk.count
+            let capacity = chunk.count + kCCBlockSizeAES128
+            var decoded = Data(count: capacity)
+            var count = 0
+            let status = decoded.withUnsafeMutableBytes { out in
+                chunk.withUnsafeBytes { inBytes in
+                    CCCryptorUpdate(ref, inBytes.baseAddress, chunk.count, out.baseAddress, capacity, &count)
+                }
+            }
+            guard status == kCCSuccess else { throw InboxFailure.integrity }
+            try write(decoded, count: count)
+        }
+        var final = Data(count: kCCBlockSizeAES128)
+        var count = 0
+        let statusFinal = final.withUnsafeMutableBytes {
+            CCCryptorFinal(ref, $0.baseAddress, kCCBlockSizeAES128, &count)
+        }
+        guard statusFinal == kCCSuccess else { throw InboxFailure.integrity }
+        try write(final, count: count)
+        return EncryptedFileMetadata(
+            plaintextSize: plaintextSize, ciphertextSize: ciphertextSize,
+            plaintextMD5: digest.finalize().map { String(format: "%02x", $0) }.joined()
+        )
+    }
+
 }
 
 extension Data {

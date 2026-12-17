@@ -2138,139 +2138,66 @@ for (previous, next) in zip(
 precondition(concurrencyResult.maxActiveTransfers == SendCoordinator.maxConcurrentTransfers)
 precondition(concurrencyResult.maxQueuedTransfers > 0)
 
-let openClawStateDirectory = FileManager.default.temporaryDirectory
-    .appending(path: "weclaw-send-openclaw-\(UUID())", directoryHint: .isDirectory)
-let resolvedOpenClawStateDirectory = OpenClawCredentialStore.resolveStateDirectory(
-    environment: [
-        "OPENCLAW_STATE_DIR": openClawStateDirectory.path,
-        "CLAWDBOT_STATE_DIR": "/ignored-legacy-state"
-    ],
-    homeDirectory: FileManager.default.homeDirectoryForCurrentUser
+let inboxCheckRoot = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: inboxCheckRoot) }
+let inboxCheck = WeChatInboxStore(root: inboxCheckRoot)
+let inboxFixtures = Data(#"""
+{
+  "message_id": 18446744073709551600,
+  "seq": 9,
+  "from_user_id": "owner",
+  "message_type": 1,
+  "item_list": [
+    {"type":4,"file_item":{"file_name":"../音效.wav","len":"4","media":{"encrypt_query_param":"file","aes_key":"AAECAwQFBgcICQoLDA0ODw=="}}},
+    {"type":4,"file_item":{"file_name":"音效.wav","media":{"encrypt_query_param":"same-name","aes_key":"AAECAwQFBgcICQoLDA0ODw=="}}},
+    {"type":2,"image_item":{"media":{"encrypt_query_param":"image","aes_key":"AAECAwQFBgcICQoLDA0ODw=="}}},
+    {"type":3,"voice_item":{"encode_type":6,"media":{"encrypt_query_param":"voice","aes_key":"AAECAwQFBgcICQoLDA0ODw=="}}},
+    {"type":5,"video_item":{"media":{"encrypt_query_param":"movie","aes_key":"AAECAwQFBgcICQoLDA0ODw=="}}},
+    false,
+    {"type":4,"file_item":{"file_name":"missing.pdf"}},
+    {"type":1,"text_item":{"text":"Not an attachment"}}
+  ]
+}
+"""#.utf8)
+let inboxMessage = try JSONDecoder().decode(InboundMessage.self, from: inboxFixtures)
+precondition(inboxMessage.messageID == "18446744073709551600")
+try inboxCheck.stage(inboxMessage, account: "bot")
+try inboxCheck.stage(inboxMessage, account: "bot")
+let inboxEntries = inboxCheck.items()
+precondition(inboxEntries.count == 6)
+let inboxSameName = inboxEntries.filter { $0.name == "音效.wav" }
+precondition(inboxSameName.count == 2)
+precondition(Set(inboxSameName.map(inboxCheck.fileURL)).count == 2)
+precondition(inboxEntries.contains { $0.kind == 3 && $0.name.hasSuffix(".silk") })
+precondition(inboxEntries.contains { $0.name == "missing.pdf" && $0.failure != nil })
+precondition(inboxEntries.allSatisfy { !$0.saved })
+precondition(WeChatInboxStore.safeName("../../.hidden", fallback: "safe.bin") == "safe.bin")
+let inboxBadHost = InboundAttachment.Reference(
+    fullURL: "https://cdn.weixin.qq.com.example.org/file", query: "unused", key: nil
 )
-precondition(resolvedOpenClawStateDirectory.standardizedFileURL == openClawStateDirectory.standardizedFileURL)
-let resolvedLegacyStateDirectory = OpenClawCredentialStore.resolveStateDirectory(
-    environment: ["CLAWDBOT_STATE_DIR": openClawStateDirectory.path],
-    homeDirectory: FileManager.default.homeDirectoryForCurrentUser
-)
-precondition(resolvedLegacyStateDirectory.standardizedFileURL == openClawStateDirectory.standardizedFileURL)
-let openClawAccountsDirectory = openClawStateDirectory
-    .appending(path: "openclaw-weixin/accounts", directoryHint: .isDirectory)
-try FileManager.default.createDirectory(at: openClawAccountsDirectory, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: openClawStateDirectory) }
-let openClawAccountID = "abc123-im-bot"
-let openClawIndexURL = openClawStateDirectory.appending(path: "openclaw-weixin/accounts.json")
-let openClawAccountURL = openClawAccountsDirectory.appending(path: "\(openClawAccountID).json")
-let openClawContextURL = openClawAccountsDirectory
-    .appending(path: "\(openClawAccountID).context-tokens.json")
-try Data(#"["abc123-im-bot"]"#.utf8).write(to: openClawIndexURL)
-let openClawAccountData = Data(
-    #"{"token":"openclaw-token","savedAt":"2026-07-20T00:00:00.000Z","baseUrl":"https://mock.local","userId":"openclaw-user@im.wechat"}"#.utf8
-)
-try openClawAccountData.write(to: openClawAccountURL)
-try Data(#"{"openclaw-user@im.wechat":"stale-openclaw-context"}"#.utf8)
-    .write(to: openClawContextURL)
-
-let openClawStore = OpenClawCredentialStore(stateDirectory: openClawStateDirectory)
-let openClawAccounts = try openClawStore.accounts()
-precondition(openClawAccounts == [OpenClawAccount(id: openClawAccountID, userID: "openclaw-user@im.wechat")])
-let openClawCredentials = try openClawStore.load(accountID: nil)
-precondition(openClawCredentials.botToken == "openclaw-token")
-precondition(openClawCredentials.botID == "abc123@im.bot")
-precondition(openClawCredentials.contextToken == "stale-openclaw-context")
-let loadedOpenClawAccountData = try Data(contentsOf: openClawAccountURL)
-precondition(loadedOpenClawAccountData == openClawAccountData)
-
-let legacyOpenClawAccountURL = openClawAccountsDirectory.appending(path: "abc123@im.bot.json")
-try FileManager.default.removeItem(at: openClawAccountURL)
-try Data(#"{"token":"legacy-openclaw-token","userId":"openclaw-user@im.wechat"}"#.utf8)
-    .write(to: legacyOpenClawAccountURL)
-let legacyOpenClawCredentials = try openClawStore.load(accountID: openClawAccountID)
-precondition(legacyOpenClawCredentials.botToken == "legacy-openclaw-token")
-precondition(legacyOpenClawCredentials.baseURL.absoluteString == "https://ilinkai.weixin.qq.com")
-try FileManager.default.removeItem(at: legacyOpenClawAccountURL)
-try openClawAccountData.write(to: openClawAccountURL)
-
-try Data(#"["abc123-im-bot","second-im-bot"]"#.utf8).write(to: openClawIndexURL)
 do {
-    _ = try openClawStore.load(accountID: nil)
-    preconditionFailure("multiple OpenClaw accounts must require an explicit selection")
-} catch OpenClawCredentialsError.accountSelectionRequired {
-    // Expected.
-}
-try Data(#"["abc123-im-bot"]"#.utf8).write(to: openClawIndexURL)
-
-let openClawRefreshResult = ContextRefreshResultBox()
-MockURLProtocol.handler = { request in
-    switch request.url!.path {
-    case "/ilink/bot/getuploadurl":
-        return MockURLProtocol.response(
-            request,
-            body: #"{"ret":0,"upload_full_url":"https://mock.local/upload"}"#
-        )
-    case "/upload":
-        return MockURLProtocol.response(
-            request,
-            headers: ["x-encrypted-param": "openclaw-download-reference"],
-            body: ""
-        )
-    case "/ilink/bot/sendmessage":
-        openClawRefreshResult.sendCount += 1
-        let body = try JSONSerialization.jsonObject(with: requestBody(request)) as! [String: Any]
-        let message = body["msg"] as! [String: Any]
-        if openClawRefreshResult.sendCount == 1 {
-            precondition(message["context_token"] as? String == "stale-openclaw-context")
-            try Data("{".utf8).write(to: openClawContextURL)
-            let freshContextData = Data(
-                #"{"openclaw-user@im.wechat":"fresh-openclaw-context"}"#.utf8
-            )
-            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(500)) {
-                try! freshContextData.write(to: openClawContextURL)
-            }
-            return MockURLProtocol.response(request, body: #"{"ret":-2}"#)
-        }
-        precondition(message["context_token"] as? String == "fresh-openclaw-context")
-        return MockURLProtocol.response(request, body: #"{"ret":0}"#)
-    case "/ilink/bot/getupdates":
-        preconditionFailure("OpenClaw mode must never poll getupdates")
-    default:
-        preconditionFailure("Unexpected OpenClaw request: \(request.url!.absoluteString)")
-    }
-}
-
-let openClawRefreshFinished = DispatchSemaphore(value: 0)
-Task {
-    do {
-        let service = WeChatService(
-            openClawStore: openClawStore,
-            credentialSource: .openClaw,
-            openClawAccountID: openClawAccountID,
-            session: mockSession,
-            directUploadSession: mockSession,
-            systemProxyIsEnabled: { false }
-        )
-        await service.setCredentialSource(
-            .openClaw,
-            openClawAccountID: openClawAccountID,
-            revision: 2
-        )
-        await service.setCredentialSource(.weClawSend, openClawAccountID: nil, revision: 1)
-        let accountIDAfterStaleSwitch = await service.accountID()
-        precondition(accountIDAfterStaleSwitch == "abc123@im.bot")
-        try await service.sendFile(at: mockFile, fileName: mockFileName) { progress in
-            openClawRefreshResult.progress.append(progress)
-        }
-    } catch {
-        openClawRefreshResult.error = error
-    }
-    openClawRefreshFinished.signal()
-}
-precondition(openClawRefreshFinished.wait(timeout: .now() + 10) == .success)
-if let error = openClawRefreshResult.error { throw error }
-precondition(openClawRefreshResult.sendCount == 2)
-precondition(openClawRefreshResult.updateCount == 0)
-precondition(openClawRefreshResult.progress.contains { $0.stage == .waitingForContext })
-let refreshedOpenClawAccountData = try Data(contentsOf: openClawAccountURL)
-precondition(refreshedOpenClawAccountData == openClawAccountData)
+    _ = try inboxBadHost.downloadURL()
+    preconditionFailure("CDN hostname spoof must be rejected")
+} catch InboxFailure.invalidMedia {}
+let inboxReference = inboxSameName.first!.reference!
+let inboxCDN = try inboxReference.downloadURL()
+precondition(inboxCDN.host == "novac2c.cdn.weixin.qq.com")
+let inboxKey = try inboxReference.encryptionKey(hex: nil)
+let inboxHexReference = InboundAttachment.Reference(
+    fullURL: nil, query: "file", key: Data("000102030405060708090a0b0c0d0e0f".utf8).base64EncodedString()
+)
+let alternateInboxKey = try inboxHexReference.encryptionKey(hex: nil)
+precondition(inboxKey == alternateInboxKey)
+let inboxEncryptedFile = inboxCheckRoot.appending(path: "encrypted-fixture")
+let inboxDecryptedFile = inboxCheckRoot.appending(path: "decrypted-fixture")
+let inboxOriginal = Data((0..<1_100_001).map { UInt8(truncatingIfNeeded: $0) })
+try WeChatCrypto.aes128ECBEncrypt(inboxOriginal, key: inboxKey).write(to: inboxEncryptedFile)
+let inboxDecoded = try WeChatCrypto.aes128ECBDecryptFile(
+    at: inboxEncryptedFile, to: inboxDecryptedFile, key: inboxKey, maxBytes: inboxOriginal.count
+)
+let inboxDecodedData = try Data(contentsOf: inboxDecryptedFile)
+precondition(inboxDecodedData == inboxOriginal)
+precondition(inboxDecoded.plaintextMD5 == WeChatCrypto.md5Hex(inboxOriginal))
 
 let contextRefreshResult = ContextRefreshResultBox()
 let contextStoreURL = FileManager.default.temporaryDirectory

@@ -23,9 +23,14 @@ func sendFailureMessage(_ error: any Error) -> String {
     return error.localizedDescription
 }
 
+enum MCPSendMode: String, Decodable, Sendable {
+    case basket, direct
+}
+
 struct SendRequest: Codable, Sendable {
     let filePath: String
     let fileName: String?
+    var mcpMode: MCPSendMode? = nil
 
     enum CodingKeys: String, CodingKey {
         case filePath = "file_path"
@@ -93,7 +98,8 @@ actor SendCoordinator {
 
     init(
         weChat: WeChatService,
-        scheduledStoreURL: URL = ScheduledSendStore.defaultURL
+        scheduledStoreURL: URL = ScheduledSendStore.defaultURL,
+        pauseExistingSchedules: Bool = AppSettings.requiresIndependentWeChatLogin
     ) {
         let eventPair = AsyncStream<TransferEvent>.makeStream()
         let scheduledEventPair = AsyncStream<ScheduledSendEvent>.makeStream()
@@ -120,9 +126,11 @@ actor SendCoordinator {
                 loadedPlans[index].startedAt = nil
                 didRecoverPlan = true
             } else if loadedPlans[index].status == .scheduled,
-                      loadedPlans[index].scheduledAt <= launchDate {
+                      pauseExistingSchedules || loadedPlans[index].scheduledAt <= launchDate {
                 loadedPlans[index].status = .needsAttention
-                loadedPlans[index].message = "应用未运行期间已到发送时间，请确认后立即发送"
+                loadedPlans[index].message = pauseExistingSchedules
+                    ? "微信登录方式已更换，请核对新账号后重新确认发送"
+                    : "应用未运行期间已到发送时间，请确认后立即发送"
                 didRecoverPlan = true
             }
         }

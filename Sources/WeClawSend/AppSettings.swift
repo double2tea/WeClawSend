@@ -153,8 +153,19 @@ enum AppSettings {
     static let appUpdateNoticeSeenVersionKey = "AppUpdateNoticeSeenVersion"
     static let appUpdateChannelKey = "AppUpdateChannel"
     static let updateCheckCountLastReportedAtKey = "UpdateCheckCountLastReportedAt"
-    static let weChatCredentialSourceKey = "WeChatCredentialSource"
-    static let openClawAccountIDKey = "OpenClawAccountID"
+    // Only an upgrade sentinel; never reads the retired provider's account files.
+    private static let legacyCredentialSourceKey = "WeChatCredentialSource"
+    static var requiresIndependentWeChatLogin: Bool {
+        UserDefaults.standard.string(forKey: legacyCredentialSourceKey) == "openClaw"
+    }
+    static func completeIndependentWeChatLogin() {
+        UserDefaults.standard.removeObject(forKey: legacyCredentialSourceKey)
+        UserDefaults.standard.removeObject(forKey: "OpenClawAccountID")
+    }
+
+    static let mcpReviewBasketIDKey = "MCPReviewBasketID"
+    static let mcpAllowDirectSendKey = "MCPAllowDirectSend"
+    static let weChatInboxEnabledKey = "WeChatInboxEnabled"
     static let shelfEnabledKey = "ShelfEnabled"
     static let notchDropZoneEnabledKey = "NotchDropZoneEnabled"
     static let notchDropBehaviorKey = "NotchDropBehavior"
@@ -387,17 +398,6 @@ enum AppSettings {
 
     static var shelfClearAfterSend: Bool {
         bool(forKey: shelfClearAfterSendKey, default: true)
-    }
-
-    static var weChatCredentialSource: WeChatCredentialSource {
-        guard let rawValue = UserDefaults.standard.string(forKey: weChatCredentialSourceKey) else {
-            return .weClawSend
-        }
-        return WeChatCredentialSource(rawValue: rawValue) ?? .weClawSend
-    }
-
-    static var openClawAccountID: String? {
-        UserDefaults.standard.string(forKey: openClawAccountIDKey)
     }
 
     /// 默认关闭：CDN 上传默认直连，不经过 macOS 系统代理。
