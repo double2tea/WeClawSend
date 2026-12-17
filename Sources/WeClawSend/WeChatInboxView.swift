@@ -4,6 +4,7 @@ struct WeChatInboxView: View {
     @ObservedObject var model: AppModel
     @State private var query = ""
     @State private var filter: Filter = .all
+    @State private var category: InboxDisplayCategory?
 
     private enum Filter: String, CaseIterable {
         case all = "全部", saved = "已保存", pending = "待处理", failed = "失败"
@@ -21,12 +22,15 @@ struct WeChatInboxView: View {
     private var visibleItems: [WeChatInboxItem] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return model.inboxItems.filter { item in
-            filter.includes(item) && (term.isEmpty || item.name.localizedStandardContains(term))
+            filter.includes(item)
+                && (category.map { $0 == InboxDisplayCategory(item) } ?? true)
+                && (term.isEmpty || item.name.localizedStandardContains(term))
         }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let items = visibleItems
+        return VStack(spacing: 0) {
             header
             Divider().opacity(0.4)
             controlCard
@@ -38,10 +42,10 @@ struct WeChatInboxView: View {
                     .padding(.horizontal, 14)
                     .padding(.bottom, 8)
             }
-            contentList
+            contentList(items)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider().opacity(0.4)
-            footer
+            footer(visibleCount: items.count)
         }
     }
 
@@ -127,26 +131,41 @@ struct WeChatInboxView: View {
 
     private var searchControls: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                TextField("搜索文件名", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
-                    .accessibilityLabel("搜索文件名")
-                if !query.isEmpty {
-                    Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("搜索文件名", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5))
+                        .accessibilityLabel("搜索文件名")
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清空搜索")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("清空搜索")
                 }
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity)
+                .frame(height: 26)
+                .background(Brand.surface, in: RoundedRectangle(cornerRadius: 6))
+
+                Picker("按类型筛选", selection: $category) {
+                    Text("全部类型").tag(Optional<InboxDisplayCategory>.none)
+                    ForEach(InboxDisplayCategory.allCases, id: \.self) { type in
+                        Label(type.rawValue, systemImage: type.symbol).tag(Optional(type))
+                    }
+                }
+                .labelsHidden()
+                .accessibilityLabel("按类型筛选")
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .fixedSize()
             }
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(Brand.surface, in: RoundedRectangle(cornerRadius: 6))
             Picker("按状态筛选", selection: $filter) {
                 ForEach(Filter.allCases, id: \.self) { option in
                     Text(option.rawValue).tag(option)
@@ -160,8 +179,7 @@ struct WeChatInboxView: View {
     }
 
     @ViewBuilder
-    private var contentList: some View {
-        let items = visibleItems
+    private func contentList(_ items: [WeChatInboxItem]) -> some View {
         if model.inboxItems.isEmpty {
             if !model.weChatStatus.isOnline {
                 emptyState("还未连接微信", subtitle: "扫码登录后，发给 ClawBot 的附件会显示在这里。")
@@ -171,12 +189,34 @@ struct WeChatInboxView: View {
                 emptyState("还没有收到附件", subtitle: "发给 ClawBot 的文件会保存在这台 Mac。")
             }
         } else if items.isEmpty {
-            emptyState("没有符合条件的附件", subtitle: "试试换个关键词，或切回「全部」。", icon: "magnifyingglass")
+            VStack(spacing: 10) {
+                emptyState("没有符合条件的附件", subtitle: "可以调整关键词、类型或状态。", icon: "magnifyingglass")
+                    .frame(maxHeight: 100)
+                Button("清除筛选") {
+                    query = ""
+                    category = nil
+                    filter = .all
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    ForEach(items) { item in
-                        inboxRow(item)
+                    ForEach(WeChatInboxDay.groups(items)) { day in
+                        Section {
+                            ForEach(day.items) { item in
+                                inboxRow(item)
+                            }
+                        } header: {
+                            Text(day.title())
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .accessibilityAddTraits(.isHeader)
+                                .padding(.horizontal, 2)
+                                .padding(.top, 5)
+                        }
                     }
                 }
                 .padding(.horizontal, 14)
@@ -205,7 +245,8 @@ struct WeChatInboxView: View {
 
     private func inboxRow(_ item: WeChatInboxItem) -> some View {
         HStack(spacing: 9) {
-            Image(systemName: symbolName(for: item.kind))
+            Image(systemName: InboxDisplayCategory(item).symbol)
+                .accessibilityHidden(true)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(item.failure != nil ? Brand.danger : .secondary)
                 .frame(width: 26, height: 26)
@@ -223,10 +264,18 @@ struct WeChatInboxView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .help(item.name)
 
-                Text(itemSubtitle(item))
-                    .font(.system(size: 11))
-                    .foregroundStyle(item.failure != nil ? Brand.danger : .secondary)
-                    .lineLimit(item.failure != nil ? 2 : 1)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(item.date, style: .time)
+                        .monospacedDigit()
+                        .fixedSize()
+                        .foregroundStyle(.secondary)
+                        .help(item.date.formatted(date: .long, time: .standard))
+                        .accessibilityLabel("收件时间：\(item.date.formatted(date: .long, time: .shortened))")
+                    Text(itemSubtitle(item))
+                        .foregroundStyle(item.failure != nil ? Brand.danger : .secondary)
+                        .lineLimit(2)
+                }
+                .font(.system(size: 11))
             }
 
             Spacer(minLength: 6)
@@ -267,13 +316,13 @@ struct WeChatInboxView: View {
         }
     }
 
-    private var footer: some View {
+    private func footer(visibleCount: Int) -> some View {
         let savedCount = model.inboxItems.filter(\.saved).count
-        let isFiltering = filter != .all || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isFiltering = filter != .all || category != nil || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let summary = if model.inboxItems.isEmpty {
             "保存在本机"
         } else if isFiltering {
-            "显示 \(visibleItems.count) / \(model.inboxItems.count) 项"
+            "显示 \(visibleCount) / \(model.inboxItems.count) 项"
         } else {
             "已保存 \(savedCount) / \(model.inboxItems.count) 项"
         }
@@ -301,18 +350,9 @@ struct WeChatInboxView: View {
         return model.inboxEnabled ? "收件中" : "已暂停"
     }
 
-    private func symbolName(for kind: Int) -> String {
-        switch kind {
-        case 2: "photo"
-        case 3: "waveform"
-        case 5: "film"
-        default: "doc"
-        }
-    }
-
     private func itemSubtitle(_ item: WeChatInboxItem) -> String {
         if let failure = item.failure { return failure }
-        var parts = [item.kindLabel]
+        var parts = [InboxDisplayCategory(item).rawValue]
         if let expectedSize = item.expectedSize, expectedSize > 0 {
             parts.append(formatBytes(Int64(expectedSize)))
         }

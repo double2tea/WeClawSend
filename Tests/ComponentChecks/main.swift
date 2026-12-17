@@ -2199,6 +2199,30 @@ precondition(inboxRetry.failure != nil && inboxRetry.retryAfter == nil)
 inboxRetry.resetDownloadRetry()
 inboxRetry.recordDownloadFailure(InboxFailure.download(403), now: retryNow)
 precondition(inboxRetry.failure != nil && inboxRetry.retryAfter == nil)
+// Classification is presentation only: generic-file videos and audio still keep wire kind 4.
+let inboxVideoAsFile = WeChatInboxItem(id: "v", account: "bot", name: "预览.M4V", kind: 4,
+    date: .distantPast, reference: nil, hexKey: nil, expectedSize: nil, expectedMD5: nil)
+precondition(InboxDisplayCategory(inboxVideoAsFile) == .video && inboxVideoAsFile.kind == 4)
+precondition(InboxDisplayCategory(inboxSameName[0]) == .audio)
+precondition(InboxDisplayCategory(inboxEntries.first { $0.kind == 3 }!) == .voice)
+precondition(InboxDisplayCategory(inboxEntries.first { $0.kind == 2 }!) == .image)
+precondition(InboxDisplayCategory(inboxEntries.first { $0.name == "missing.pdf" }!) == .file)
+var inboxCalendar = Calendar(identifier: .gregorian)
+inboxCalendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+let inboxToday = inboxCalendar.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 0, minute: 10))!
+let inboxYesterday = inboxToday.addingTimeInterval(-20 * 60)
+func makeInboxDayItem(_ id: String, _ date: Date) -> WeChatInboxItem {
+    WeChatInboxItem(id: id, account: "bot", name: "样例.dat", kind: 4, date: date,
+        reference: nil, hexKey: nil, expectedSize: nil, expectedMD5: nil)
+}
+let inboxDays = WeChatInboxDay.groups([
+    makeInboxDayItem("old", inboxYesterday),
+    makeInboxDayItem("later", inboxToday.addingTimeInterval(40)),
+    makeInboxDayItem("earlier", inboxToday)
+], calendar: inboxCalendar)
+precondition(inboxDays.count == 2)
+precondition(inboxDays.map { $0.title(now: inboxToday, calendar: inboxCalendar) } == ["今天", "昨天"])
+precondition(inboxDays[0].items.map(\.id) == ["later", "earlier"])
 let inboxBadHost = InboundAttachment.Reference(
     fullURL: "https://cdn.weixin.qq.com.example.org/file", query: "unused", key: nil
 )

@@ -188,6 +188,59 @@ struct WeChatInboxItem: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// The inbox can organize media sent as a generic file without changing its WeChat/MCP wire kind.
+enum InboxDisplayCategory: String, CaseIterable {
+    case file = "文件", image = "图片", video = "视频", audio = "音频", voice = "语音"
+
+    init(_ item: WeChatInboxItem) {
+        switch item.kind {
+        case 2: self = .image
+        case 3: self = .voice
+        case 5: self = .video
+        default:
+            switch FilePreviewKind(fileName: item.name) {
+            case .image: self = .image
+            case .video: self = .video
+            case .audio: self = .audio
+            default: self = .file
+            }
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .file: "doc"
+        case .image: "photo"
+        case .video: "film"
+        case .audio: "music.note"
+        case .voice: "waveform"
+        }
+    }
+}
+
+struct WeChatInboxDay: Identifiable {
+    var id: Date { date }
+    let date: Date
+    let items: [WeChatInboxItem]
+
+    static func groups(_ items: [WeChatInboxItem], calendar: Calendar = .current) -> [Self] {
+        Dictionary(grouping: items) { calendar.startOfDay(for: $0.date) }
+            .map { date, items in
+                Self(date: date, items: items.sorted {
+                    $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date
+                })
+            }
+            .sorted { $0.date > $1.date }
+    }
+
+    func title(now: Date = .now, calendar: Calendar = .current) -> String {
+        let today = calendar.startOfDay(for: now)
+        if date == today { return "今天" }
+        if date == calendar.date(byAdding: .day, value: -1, to: today) { return "昨天" }
+        return date.formatted(.dateTime.year().month().day())
+    }
+}
+
 private final class InboxNoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
