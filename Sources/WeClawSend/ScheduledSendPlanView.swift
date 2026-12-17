@@ -15,91 +15,43 @@ struct ScheduledSendPlanView: View {
     @State private var isHovered = false
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center, spacing: 11) {
-                    FilePreviewHitTarget(preview: onPreview) {
-                        previewGrid
-                    }
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(planTitle)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer(minLength: 4)
-                            Text(statusText(now: context.date))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(statusColor)
-                        }
-
-                        Text(planDetail)
+        HStack(alignment: .center, spacing: 9) {
+            FilePreviewHitTarget(preview: onPreview) { previewGrid }
+            Button(action: onSelect) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(planTitle)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("\(scheduledSendTimeText(plan.scheduledAt)) · \(sourceTitle)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if let message = plan.message, !message.isEmpty {
+                        Text(message)
                             .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-
-                        Text("\(sourceTitle) · \(scheduledSendTimeText(plan.scheduledAt))")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
+                            .foregroundStyle(plan.status == .needsAttention ? Brand.warning : Brand.danger)
+                            .lineLimit(2)
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: onSelect)
                 }
-
-                if let message = plan.message, !message.isEmpty {
-                    Text(message)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(plan.status == .needsAttention ? Brand.warning : Brand.danger)
-                        .lineLimit(2)
-                }
-
-                HStack(spacing: 10) {
-                    Button("立即发送", action: sendNow)
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Brand.accent)
-
-                    Menu {
-                        ForEach(ScheduledSendPreset.allCases) { preset in
-                            Button(preset.title) {
-                                reschedule(preset.scheduledAt())
-                            }
-                        }
-                        Divider()
-                        Button("自定义分钟…") {
-                            showsCustomDelayPicker = true
-                        }
-                    } label: {
-                        Label("改时间", systemImage: "clock.arrow.circlepath")
-                            .font(.system(size: 10.5, weight: .medium))
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-
-                    Spacer()
-
-                    Button("取消计划", role: .destructive, action: cancel)
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Brand.danger)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 10)
-            .padding(.horizontal, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected || isHovered ? Brand.surfaceElevated : .clear)
-            )
-            .onHover { hovering in
-                isHovered = hovering
-                onHoverChange(hovering)
-            }
-            .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: isHovered)
+            .buttonStyle(.plain)
+            statusBadge
+            planActions
         }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSelected || isHovered ? Brand.surfaceElevated : .clear)
+        )
+        .onHover { hovering in
+            isHovered = hovering
+            onHoverChange(hovering)
+        }
+        .animation(reduceMotion ? nil : Brand.Motion.hover, value: isHovered)
         .sheet(isPresented: $showsCustomDelayPicker) {
             ScheduledSendCustomDelayPicker(
                 title: "修改延时",
@@ -110,6 +62,43 @@ struct ScheduledSendPlanView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("待发送：\(planTitle)")
+    }
+
+    private var statusBadge: some View {
+        // Only the countdown needs a per-second update, not the whole row or its thumbnails.
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text(statusText(now: context.date))
+                .font(.system(size: 10.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(statusColor)
+                .fixedSize()
+        }
+    }
+
+    private var planActions: some View {
+        Menu {
+            Button("立即发送", action: sendNow)
+            Menu("改时间") {
+                ForEach(ScheduledSendPreset.allCases) { preset in
+                    Button(preset.title) { reschedule(preset.scheduledAt()) }
+                }
+                Divider()
+                Button("自定义分钟…") { showsCustomDelayPicker = true }
+            }
+            Divider()
+            Button("取消计划", role: .destructive, action: cancel)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 29, height: 29)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("定时任务操作")
+        .accessibilityLabel("定时任务操作")
     }
 
     @ViewBuilder
@@ -158,12 +147,6 @@ struct ScheduledSendPlanView: View {
     private var planTitle: String {
         guard plan.items.count != 1 else { return plan.items[0].fileName }
         return "\(plan.items.count) 个文件"
-    }
-
-    private var planDetail: String {
-        let bytes = plan.items.reduce(Int64.zero) { $0 + $1.byteCount }
-        let sample = plan.items.first?.fileName ?? "待发送"
-        return "\(formatBytes(bytes)) · \(sample)"
     }
 
     private var sourceTitle: String {

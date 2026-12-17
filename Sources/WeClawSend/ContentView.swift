@@ -190,9 +190,12 @@ struct ContentView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            dropZone
-                .padding(.horizontal, Brand.pageInset)
-                .padding(.top, 12)
+            HStack(spacing: 8) {
+                dropZone
+                scheduleEntry
+            }
+            .padding(.horizontal, Brand.pageInset)
+            .padding(.top, 12)
             transferSectionHeader
                 .padding(.top, 14)
                 .padding(.bottom, 6)
@@ -490,6 +493,29 @@ struct ContentView: View {
         }
     }
 
+    private var scheduleEntry: some View {
+        Button(action: chooseFilesForTiming) {
+            VStack(spacing: 4) {
+                Image(systemName: "clock")
+                    .font(.system(size: 14, weight: .medium))
+                Text("定时发送")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .frame(width: 69, height: 68)
+            .background(Brand.surface, in: RoundedRectangle(cornerRadius: Brand.radiusCard))
+            .overlay {
+                RoundedRectangle(cornerRadius: Brand.radiusCard)
+                    .strokeBorder(Brand.hairline, lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: Brand.radiusCard))
+        }
+        .buttonStyle(ScheduleEntryPressStyle())
+        .help("选择文件并设置发送时间")
+        .accessibilityLabel("定时发送")
+        .accessibilityHint("先选择文件，再设置发送时间")
+    }
+
     private var dropZoneSymbol: String {
         if model.hasActiveTransfers { return "plus.circle" }
         if !model.isReady { return "person.crop.circle" }
@@ -563,13 +589,6 @@ struct ContentView: View {
 
             Spacer()
             historyFilterBar
-
-            Button(action: chooseFilesForTiming) {
-                Image(systemName: "clock")
-            }
-            .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
-            .help("选择文件并设置发送时间")
-            .accessibilityLabel("选择文件并设置发送时间")
 
             if filteredTransfers.contains(where: \.isTerminal) {
                 Button("清空") {
@@ -768,72 +787,37 @@ struct ContentView: View {
         .padding(.vertical, 5)
     }
 
-    @ViewBuilder
     private func transferItem(_ transfer: TransferRecord) -> some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                FilePreviewHitTarget {
-                    model.previewQueueItem(.transfer(transfer.id))
-                } content: {
-                    FileThumbnailView(
-                        url: transfer.fileURL,
-                        fileName: transfer.fileName,
-                        width: 40,
-                        height: 30,
-                        cornerRadius: 7,
-                        policy: .visualContentOnly
-                    )
-                }
-
-                Button {
-                    model.queueSelection = .transfer(transfer.id)
-                } label: {
-                    transferText(transfer)
-                }
-                .buttonStyle(.plain)
-                .simultaneousGesture(
-                    TapGesture(count: 2).onEnded {
-                        model.revealTransfer(transfer)
-                    }
+        HStack(alignment: .center, spacing: 9) {
+            FilePreviewHitTarget {
+                model.previewQueueItem(.transfer(transfer.id))
+            } content: {
+                FileThumbnailView(
+                    url: transfer.fileURL,
+                    fileName: transfer.fileName,
+                    width: 38,
+                    height: 29,
+                    cornerRadius: 7,
+                    policy: .visualContentOnly
                 )
             }
 
-            if transfer.status == .queued || transfer.status == .sending {
-                HStack {
-                    Spacer()
-                    Button {
-                        model.cancel(transfer)
-                    } label: {
-                        Label("取消发送", systemImage: "xmark.circle")
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Brand.danger)
-                }
-                .padding(.top, 2)
-                .padding(.bottom, 2)
-            } else if transfer.status == .failed {
-                HStack {
-                    Spacer()
-                    Button {
-                        model.retry(transfer)
-                    } label: {
-                        Label(
-                            model.wasRetried(transfer) ? "已重新发送" : "重新发送",
-                            systemImage: "arrow.clockwise"
-                        )
-                    }
-                    .disabled(model.wasRetried(transfer))
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Brand.accent)
-                }
-                .padding(.top, 2)
-                .padding(.bottom, 2)
+            Button {
+                model.queueSelection = .transfer(transfer.id)
+            } label: {
+                transferText(transfer)
             }
+            .buttonStyle(.plain)
+            .simultaneousGesture(
+                TapGesture(count: 2).onEnded {
+                    model.revealTransfer(transfer)
+                }
+            )
+
+            transferRowActions(transfer)
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .padding(.horizontal, 6)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(
@@ -845,10 +829,6 @@ struct ContentView: View {
         .onHover { hovering in
             hoveredTransferID = hovering ? transfer.id : nil
             updateQueueHoverSelection(.transfer(transfer.id), hovering: hovering)
-        }
-        .onLongPressGesture(minimumDuration: 0.6) {
-            guard transfer.isTerminal else { return }
-            pendingTransferDeletionID = transfer.id
         }
         .contextMenu {
             if transfer.isTerminal {
@@ -865,9 +845,37 @@ struct ContentView: View {
             displayedFailureMessage(transfer)
                 ?? transfer.message
                 ?? (transfer.isTerminal
-                    ? "点缩略图预览，连按文件名在 Finder 中显示；长按或右键可删除记录"
+                    ? "点缩略图预览，连按文件名在 Finder 中显示；右键可删除记录"
                     : "点缩略图预览，连按文件名在 Finder 中显示")
         )
+    }
+
+    private func transferRowActions(_ transfer: TransferRecord) -> some View {
+        HStack(spacing: 2) {
+            Text(transferStatusText(transfer))
+                .font(.system(size: 10.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(transferStatusColor(transfer))
+                .fixedSize()
+            if transfer.status == .queued || transfer.status == .sending {
+                Button { model.cancel(transfer) } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+                .help("取消发送")
+                .accessibilityLabel("取消发送")
+            } else if transfer.status == .failed {
+                let retried = model.wasRetried(transfer)
+                Button { model.retry(transfer) } label: {
+                    Image(systemName: retried ? "checkmark" : "arrow.clockwise")
+                }
+                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+                .disabled(retried)
+                .help(retried ? "已重新发送" : "重新发送")
+                .accessibilityLabel(retried ? "已重新发送" : "重新发送")
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func updateQueueHoverSelection(_ selection: QueueSelection, hovering: Bool) {
@@ -880,17 +888,10 @@ struct ContentView: View {
 
     private func transferText(_ transfer: TransferRecord) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(transfer.fileName)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 6)
-                Text(transferStatusText(transfer))
-                    .font(.system(size: 11, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(transferStatusColor(transfer))
-            }
+            Text(transfer.fileName)
+                .font(.system(size: 12.5, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
 
             if transfer.status == .sending {
                 if transfer.stage == .waitingForContext {
@@ -907,9 +908,9 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             } else if transfer.status == .queued {
-                ProgressView()
-                    .progressViewStyle(.linear)
-                    .tint(Brand.accent)
+                Text(formatBytes(transfer.byteCount))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             } else {
                 HStack(spacing: 5) {
                     Text(formatBytes(transfer.byteCount))
@@ -1010,6 +1011,16 @@ struct ContentView: View {
         }
         .padding(.horizontal, Brand.pageInset)
         .frame(height: 35)
+    }
+}
+
+private struct ScheduleEntryPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(configuration.isPressed ? Color.primary : Color.secondary)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .animation(reduceMotion ? nil : Brand.Motion.hover, value: configuration.isPressed)
     }
 }
 
