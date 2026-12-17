@@ -69,6 +69,8 @@ enum Brand {
 
     static let panelWidth: CGFloat = 400
     static let panelHeight: CGFloat = 520
+    static let pageInset: CGFloat = 16
+    static let headerHeight: CGFloat = 50
     static let radiusWindow: CGFloat = 20
     static let radiusCard: CGFloat = 12
     static let radiusControl: CGFloat = 10
@@ -239,6 +241,85 @@ extension View {
         background {
             shape.fill(Brand.floatingSurface)
                 .overlay { shape.fill(tint?.opacity(0.10) ?? Brand.surface.opacity(0.75)) }
+        }
+    }
+}
+
+
+/// A common page header for popover destinations.
+struct PanelPageHeader<Trailing: View>: View {
+    let title: String
+    let back: () -> Void
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: back) {
+                Image(systemName: "chevron.left")
+            }
+            .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+            .accessibilityLabel("返回")
+            .help("返回发送")
+
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .padding(.horizontal, Brand.pageInset)
+        .frame(height: Brand.headerHeight)
+    }
+}
+
+/// Quiet actions only gain a background on interaction; a filled control is reserved for the primary action.
+struct PanelActionStyle: ButtonStyle {
+    enum Role { case quiet, tonal, primary, warning }
+
+    let role: Role
+    var iconOnly = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Chrome(configuration: configuration, role: role, iconOnly: iconOnly)
+    }
+
+    private struct Chrome: View {
+        let configuration: Configuration
+        let role: Role
+        let iconOnly: Bool
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovered = false
+
+        private var foreground: Color {
+            if role == .primary && enabled { return Brand.panelSurface }
+            if role == .warning { return Brand.warning }
+            return iconOnly ? .secondary : .primary
+        }
+
+        private var background: Color {
+            guard enabled else { return role == .primary ? Brand.surface : .clear }
+            if role == .primary {
+                return Brand.accent.opacity(configuration.isPressed ? 0.73 : hovered ? 0.88 : 1)
+            }
+            let tint = role == .warning ? Brand.warning : Color.primary
+            if configuration.isPressed { return tint.opacity(0.16) }
+            if hovered { return tint.opacity(0.10) }
+            if role == .tonal || role == .warning { return tint.opacity(0.065) }
+            return .clear
+        }
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 8)
+            configuration.label
+                .font(.system(size: iconOnly ? 12 : 11.5, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(foreground)
+                .padding(.horizontal, iconOnly ? 0 : 9)
+                .frame(minWidth: 29, minHeight: 29)
+                .background(background, in: shape)
+                .contentShape(shape)
+                .opacity(enabled ? 1 : 0.48)
+                .onHover { hovered = $0 }
         }
     }
 }

@@ -74,67 +74,44 @@ struct ServicesView: View {
     }
 
     private var settingsTabBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             ForEach(ServicesPage.allCases) { option in
-                settingsTab(option)
-            }
-        }
-        .padding(4)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Brand.hairline, lineWidth: 0.8)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-    }
-
-    private func settingsTab(_ option: ServicesPage) -> some View {
-        let isSelected = page == option
-        let isHovered = hoveredPage == option
-        return Button {
-            guard page != option else { return }
-            page = option
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: option.systemImage)
-                    .font(.system(size: 10.5, weight: .semibold))
-                Text(option.title)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-            }
-            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-            .frame(maxWidth: .infinity)
-            .frame(height: 30)
-            .background {
-                tabPillBackground(isSelected: isSelected, isHovered: isHovered)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(reduceMotion ? nil : Brand.Motion.hover) {
-                hoveredPage = hovering ? option : (hoveredPage == option ? nil : hoveredPage)
-            }
-        }
-        .accessibilityLabel(option.title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    @ViewBuilder
-    private func tabPillBackground(isSelected: Bool, isHovered: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-        if isSelected {
-            shape
-                .fill(Brand.tabPillFill)
-                .overlay {
-                    shape.stroke(Brand.tabPillBorder, lineWidth: 0.75)
+                let selected = page == option
+                Button {
+                    page = option
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7)
+                                .fill(selected ? Brand.surface : .clear)
+                        )
+                        .overlay(alignment: .bottom) {
+                            if selected {
+                                Capsule()
+                                    .fill(Brand.accent.opacity(0.65))
+                                    .frame(width: 14, height: 2)
+                            }
+                        }
+                        .contentShape(Rectangle())
                 }
-        } else {
-            shape.fill(isHovered ? Color.primary.opacity(0.045) : .clear)
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredPage = hovering ? option : (hoveredPage == option ? nil : hoveredPage)
+                }
+                .background {
+                    if !selected && hoveredPage == option {
+                        RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.045))
+                    }
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
         }
+        .padding(.horizontal, Brand.pageInset)
+        .padding(.vertical, 7)
     }
 
     @ViewBuilder
@@ -163,7 +140,7 @@ struct ServicesView: View {
                             feedbackSection
                         }
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, Brand.pageInset)
                     .padding(.vertical, 10)
                 }
                 .background(CompactScrollViewConfigurator())
@@ -173,58 +150,30 @@ struct ServicesView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Button {
-                model.showsServices = false
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .matteChrome(in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("返回发送")
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("设置")
-                    .font(.system(size: 13, weight: .semibold))
-                Text(Brand.name)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            Button {
-                Task {
-                    await model.refreshServices()
-                    async let updates: Void = model.refreshAllUpdateStatuses(forceRefresh: true)
-                    _ = await updates
+        PanelPageHeader(title: "设置", back: { model.showsServices = false }) {
+            HStack(spacing: 4) {
+                Button {
+                    Task {
+                        await model.refreshServices()
+                        await model.refreshAllUpdateStatuses(forceRefresh: true)
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
                 }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .matteChrome(in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("刷新状态")
+                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+                .help("刷新状态")
+                .accessibilityLabel("刷新状态")
 
-            Button {
-                model.quit()
-            } label: {
-                Image(systemName: "power")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .matteChrome(in: Circle())
+                Button {
+                    model.quit()
+                } label: {
+                    Image(systemName: "power")
+                }
+                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+                .help("退出")
+                .accessibilityLabel("退出 WeClaw Send")
             }
-            .buttonStyle(.plain)
-            .help("退出")
-            .accessibilityLabel("退出 WeClaw Send")
         }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
     }
 
     private var weChatSection: some View {
@@ -738,9 +687,10 @@ struct ServicesView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text(host == .chatGPT ? "本地插件" : "写入")
-                    .font(.system(size: 9.5))
+                Image(systemName: host == .chatGPT ? "puzzlepiece.extension" : "arrow.down.to.line")
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
@@ -1209,7 +1159,7 @@ struct ServicesView: View {
             Spacer()
             SocialLinksView(appVersion: model.appVersion)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, Brand.pageInset)
         .frame(height: 38)
     }
 
@@ -1394,10 +1344,6 @@ struct ServicesView: View {
                 RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous)
                     .fill(Brand.surface)
             )
-            .overlay {
-                RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous)
-                    .stroke(Brand.hairline, lineWidth: 1)
-            }
     }
 
     private var bridgeStatusLabel: String {

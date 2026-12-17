@@ -74,7 +74,6 @@ struct ShelfView: View {
     @State private var showsAppearanceEditor = false
     @State private var pendingZIPScheduleDelaySeconds: Int?
     @State private var zipName = ""
-    @State private var hoveredChromeButton: String?
     @State private var isTitleHovered = false
     @State private var isEditingTitle = false
     @State private var titleDraft = ""
@@ -688,12 +687,9 @@ struct ShelfView: View {
                 basketActionsMenu
             }
         }
-        .padding(.horizontal, 11)
-        .frame(height: 52)
-        .background {
-            WindowDragHandle()
-                .overlay(Color.primary.opacity(0.012))
-        }
+        .padding(.horizontal, 10)
+        .frame(height: Brand.headerHeight)
+        .background { WindowDragHandle() }
         .zIndex(10)
     }
 
@@ -721,7 +717,7 @@ struct ShelfView: View {
                         .accessibilityLabel("文件篮名称")
                 } else {
                     Text(shelf.title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .contentShape(Rectangle())
@@ -1280,9 +1276,7 @@ struct ShelfView: View {
                 Button("清空") {
                     clearBasket()
                 }
-                .buttonStyle(ShelfPressButtonStyle(scale: 0.97))
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(shelf.items.isEmpty ? Color.secondary.opacity(0.4) : Brand.danger.opacity(0.88))
+                .buttonStyle(PanelActionStyle(role: .quiet))
                 .disabled(shelf.items.isEmpty)
                 .allowsHitTesting(!shelf.items.isEmpty)
             }
@@ -1296,21 +1290,10 @@ struct ShelfView: View {
             conversionButton
 
             Button(action: sendCurrentItems) {
-                HStack(spacing: 4) {
-                    Image(systemName: sendButtonSymbol)
-                        .font(.system(size: 9, weight: .semibold))
-                    Text(sendButtonTitle)
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .foregroundStyle(sendEnabled ? Color.white : Color.secondary)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5.5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(sendEnabled ? Brand.action : Color.primary.opacity(0.07))
-                )
+                Label(sendButtonTitle, systemImage: sendButtonSymbol)
+                    .lineLimit(1)
             }
-            .buttonStyle(ShelfPressButtonStyle(scale: 0.97))
+            .buttonStyle(PanelActionStyle(role: .primary))
             .disabled(!sendEnabled)
             .help(sendButtonHelp)
 
@@ -1433,16 +1416,8 @@ struct ShelfView: View {
                         Label("转换", systemImage: "arrow.triangle.2.circlepath")
                     }
                 }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(showsConversion || isConversionDropTargeted ? Brand.accent : .secondary)
-                    .padding(.horizontal, 8)
-                    .frame(height: 28)
-                    .background(
-                        Color.primary.opacity(showsConversion || isConversionDropTargeted ? 0.09 : 0.045),
-                        in: Capsule()
-                    )
             }
-            .buttonStyle(ShelfPressButtonStyle())
+            .buttonStyle(PanelActionStyle(role: showsConversion || isConversionDropTargeted ? .tonal : .quiet))
             .help(conversion.isRunning ? "\(conversion.status)；点击查看进度或取消" :
                 (session.isShakeConversionAvailable
                     ? "拖着文件在此停留半秒展开转换；松开只加入文件篮"
@@ -1741,37 +1716,11 @@ struct ShelfView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(emphasized ? Brand.accent : Color.secondary)
-                .frame(width: 28, height: 28)
-                .background(
-                    Circle()
-                        .fill(chromeButtonBackground(title, emphasized: emphasized))
-                )
-                .contentShape(Circle())
         }
-        .buttonStyle(ShelfPressButtonStyle())
+        .buttonStyle(PanelActionStyle(role: emphasized ? .tonal : .quiet, iconOnly: true))
         .disabled(!enabled)
-        .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-                hoveredChromeButton = hovering ? title : (hoveredChromeButton == title ? nil : hoveredChromeButton)
-            }
-        }
         .help(title)
         .accessibilityLabel(title)
-    }
-
-    private func chromeButtonBackground(
-        _ title: String,
-        emphasized: Bool
-    ) -> Color {
-        if emphasized {
-            return Brand.accent.opacity(hoveredChromeButton == title ? 0.16 : 0.11)
-        }
-        if hoveredChromeButton == title {
-            return Color.primary.opacity(0.075)
-        }
-        return .clear
     }
 
     private func remove(_ item: ShelfItem) {

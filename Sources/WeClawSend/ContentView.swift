@@ -189,12 +189,13 @@ struct ContentView: View {
     private var sendView: some View {
         VStack(spacing: 0) {
             header
-            Divider().opacity(0.45)
+            Divider()
             dropZone
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
+                .padding(.horizontal, Brand.pageInset)
+                .padding(.top, 12)
             transferSectionHeader
-                .padding(.top, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
             transferList
                 .frame(maxHeight: .infinity)
             footer
@@ -213,25 +214,19 @@ struct ContentView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            BrandMark(size: 30, cornerRadius: 8)
-            Text(Brand.name)
-                .font(.system(size: 15, weight: .semibold))
-                .tracking(-0.2)
-            Spacer(minLength: 8)
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(headerStatusColor)
-                    .frame(width: 6, height: 6)
-                Text(headerStatusText)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+            BrandMark(size: 31, cornerRadius: 8)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Brand.name)
+                    .font(.system(size: 15, weight: .semibold))
+                HStack(spacing: 5) {
+                    Circle().fill(headerStatusColor).frame(width: 5, height: 5)
+                    Text(headerStatusText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color.primary.opacity(0.045))
-            )
+            Spacer(minLength: 8)
             HStack(spacing: 6) {
                 Button {
                     model.queueHoverSelection = nil
@@ -247,7 +242,7 @@ struct ContentView: View {
                             }
                         }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
                 .help("微信收件箱")
                 .accessibilityLabel("微信收件箱")
                 .accessibilityValue(inboxIndicatorColor != nil ? "有附件下载失败" : "")
@@ -361,15 +356,15 @@ struct ContentView: View {
                             }
                         }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
                 .help("设置")
             }
             .padding(.horizontal, 4)
-            .background(Brand.surface, in: RoundedRectangle(cornerRadius: 10))
-
+            .padding(.vertical, 2)
+            .background(Brand.surface, in: RoundedRectangle(cornerRadius: 9))
         }
-        .padding(.horizontal, 18)
-        .frame(height: 52)
+        .padding(.horizontal, Brand.pageInset)
+        .frame(height: Brand.headerHeight)
     }
 
     private func toolbarIcon(_ symbol: String) -> some View {
@@ -446,21 +441,28 @@ struct ContentView: View {
 
     private var dropZone: some View {
         Button(action: selectFilesFromDropZone) {
-            VStack(spacing: 8) {
+            HStack(spacing: 11) {
                 Image(systemName: dropZoneSymbol)
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(dropZoneIsHighlighted ? Brand.accent : Color.secondary)
-
-                Text(dropZoneTitle)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(.primary)
-
-                Text(dropZoneSubtitle)
-                    .font(.system(size: 11))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Brand.panelSurface)
+                    .frame(width: 36, height: 36)
+                    .background(Brand.accent, in: RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(dropZoneTitle)
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(dropZoneSubtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
-            .frame(height: 100)
+            .frame(height: 68)
             .background(
                 RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous)
                     .fill(dropZoneBackground)
@@ -471,7 +473,7 @@ struct ContentView: View {
                         dropZoneBorder,
                         style: StrokeStyle(
                             lineWidth: dropZoneIsHighlighted ? 1.25 : 1,
-                            dash: dropZoneIsHighlighted ? [] : [5, 4]
+                            dash: model.isDropTargeted ? [4, 3] : []
                         )
                     )
             }
@@ -507,7 +509,7 @@ struct ContentView: View {
     }
 
     private var dropZoneBackground: Color {
-        dropZoneIsHighlighted ? Color.primary.opacity(0.04) : Color.clear
+        dropZoneIsHighlighted ? Brand.surfaceElevated : Brand.surface
     }
 
     private var dropZoneBorder: Color {
@@ -521,7 +523,7 @@ struct ContentView: View {
         if !model.isReady, model.sendDefaultBehavior == .immediate {
             return "请先登录微信"
         }
-        return "拖入或点击选择文件"
+        return "选择文件"
     }
 
     private var dropZoneSubtitle: String {
@@ -530,7 +532,7 @@ struct ContentView: View {
         if case .checking = model.weChatStatus { return "请稍候" }
         switch model.sendDefaultBehavior {
         case .immediate:
-            return model.isReady ? "支持多选" : "点击前往设置扫码"
+            return model.isReady ? "也可拖入文件立即发送" : "点击前往设置扫码"
         case .askEveryTime:
             return "点击后选择发送时间 · 拖入立即发送"
         case .fixedDelay:
@@ -556,22 +558,16 @@ struct ContentView: View {
     private var transferSectionHeader: some View {
         HStack(spacing: 10) {
             Text("发送任务")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
-                .tracking(0.6)
+                .font(.system(size: 13, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
 
             Spacer()
             historyFilterBar
 
             Button(action: chooseFilesForTiming) {
                 Image(systemName: "clock")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 26)
-                    .background(Circle().fill(Color.primary.opacity(0.045)))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
             .help("选择文件并设置发送时间")
             .accessibilityLabel("选择文件并设置发送时间")
 
@@ -584,8 +580,8 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 20)
-        .frame(height: 24)
+        .padding(.horizontal, Brand.pageInset)
+        .frame(height: 30)
     }
 
     private var historyFilterBar: some View {
@@ -1009,14 +1005,11 @@ struct ContentView: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
             Spacer(minLength: 12)
-            HStack(spacing: 6) {
-                DataSafetyHint(isHovered: $isDataSafetyHovered)
-                SocialLinksView(appVersion: model.appVersion)
-            }
-            .fixedSize(horizontal: true, vertical: false)
+            DataSafetyHint(isHovered: $isDataSafetyHovered)
+                .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 20)
-        .frame(height: 36)
+        .padding(.horizontal, Brand.pageInset)
+        .frame(height: 35)
     }
 }
 

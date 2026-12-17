@@ -33,14 +33,14 @@ struct WeChatInboxView: View {
         let items = visibleItems
         return VStack(spacing: 0) {
             header
-            Divider().opacity(0.4)
+            Divider()
             controlCard
-                .padding(.horizontal, 14)
+                .padding(.horizontal, Brand.pageInset)
                 .padding(.top, 10)
-                .padding(.bottom, 8)
+                .padding(.bottom, 11)
             if !model.inboxItems.isEmpty {
                 searchControls
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, Brand.pageInset)
                     .padding(.bottom, 8)
             }
             contentList(items)
@@ -51,35 +51,13 @@ struct WeChatInboxView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Button {
-                model.showsInbox = false
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(InboxActionStyle(role: .quiet, iconOnly: true))
-            .help("返回发送")
-            .accessibilityLabel("返回")
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("微信收件箱")
-                    .font(.system(size: 13, weight: .semibold))
-                Text(Brand.name)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
+        PanelPageHeader(title: "微信收件箱", back: { model.showsInbox = false }) {
             StatusChip(kind: statusChipKind, text: statusChipText)
         }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
     }
 
     private var controlCard: some View {
-        SectionCard {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: "tray")
                         .font(.system(size: 10.5, weight: .medium))
@@ -89,7 +67,7 @@ struct WeChatInboxView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("在本机收件")
                             .font(.system(size: 11.5, weight: .medium))
-                        Text(model.inboxConnectionNotice ?? "接收发给 ClawBot 的文件、图片、视频和语音")
+                        Text(model.inboxConnectionNotice ?? "附件直接保存在这台 Mac")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -124,8 +102,9 @@ struct WeChatInboxView: View {
                         .controlSize(.small)
                     }
                 }
-            }
         }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 3)
     }
 
     private var searchControls: some View {
@@ -205,12 +184,12 @@ struct WeChatInboxView: View {
                 } label: {
                     Label("清除筛选", systemImage: "line.3.horizontal.decrease")
                 }
-                .buttonStyle(InboxActionStyle(role: .tonal))
+                .buttonStyle(PanelActionStyle(role: .tonal))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 6) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(WeChatInboxDay.groups(items)) { day in
                         Section {
                             ForEach(day.items) { item in
@@ -222,11 +201,12 @@ struct WeChatInboxView: View {
                                 .foregroundStyle(.secondary)
                                 .accessibilityAddTraits(.isHeader)
                                 .padding(.horizontal, 2)
-                                .padding(.top, 5)
+                                .padding(.top, 10)
+                                .padding(.bottom, 5)
                         }
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, Brand.pageInset)
                 .padding(.vertical, 4)
             }
             .background(CompactScrollViewConfigurator())
@@ -295,7 +275,7 @@ struct WeChatInboxView: View {
                         Label("定位", systemImage: "folder")
                             .labelStyle(.iconOnly)
                     }
-                    .buttonStyle(InboxActionStyle(role: .quiet, iconOnly: true))
+                    .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
                     .help("在 Finder 中显示附件")
                     .accessibilityLabel("在 Finder 中显示")
 
@@ -305,7 +285,7 @@ struct WeChatInboxView: View {
                         } label: {
                             Label("入篮", systemImage: "tray.and.arrow.down")
                         }
-                        .buttonStyle(InboxActionStyle(role: .tonal))
+                        .buttonStyle(PanelActionStyle(role: .quiet))
                         .help("放入文件篮，不发送")
                         .accessibilityLabel("放入文件篮")
                     }
@@ -316,7 +296,7 @@ struct WeChatInboxView: View {
                 } label: {
                     Label("重试", systemImage: "arrow.clockwise")
                 }
-                .buttonStyle(InboxActionStyle(role: .warning))
+                .buttonStyle(PanelActionStyle(role: .warning))
                 .disabled(!model.inboxEnabled)
             } else if model.inboxDownloadingID == item.id {
                 ProgressView()
@@ -324,15 +304,10 @@ struct WeChatInboxView: View {
                     .accessibilityLabel("正在下载")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: Brand.radiusControl, style: .continuous)
-                .fill(Brand.surface)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: Brand.radiusControl, style: .continuous)
-                .stroke(Brand.hairline, lineWidth: 0.8)
+        .padding(.horizontal, 2)
+        .padding(.vertical, 9)
+        .overlay(alignment: .bottom) {
+            Divider().padding(.leading, 38).allowsHitTesting(false)
         }
     }
 
@@ -355,7 +330,7 @@ struct WeChatInboxView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, Brand.pageInset)
         .frame(height: 38)
     }
 
@@ -388,62 +363,5 @@ struct WeChatInboxView: View {
             parts.append("排队中")
         }
         return parts.joined(separator: " · ")
-    }
-}
-
-
-// Matches the toolbar's opaque chrome while preserving native Button keyboard and AX behavior.
-private struct InboxActionStyle: ButtonStyle {
-    enum Role { case quiet, tonal, warning }
-
-    let role: Role
-    var iconOnly = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        Chrome(configuration: configuration, role: role, iconOnly: iconOnly)
-    }
-
-    private struct Chrome: View {
-        let configuration: Configuration
-        let role: Role
-        let iconOnly: Bool
-        @Environment(\.isEnabled) private var enabled
-        @State private var hovered = false
-
-        private var tone: Color {
-            switch role {
-            case .quiet: .primary
-            case .tonal: Brand.controlAccent
-            case .warning: Brand.warning
-            }
-        }
-
-        private var fillOpacity: Double {
-            if !enabled { return 0.065 }
-            if configuration.isPressed { return 0.24 }
-            if hovered { return 0.17 }
-            return role == .quiet ? 0.04 : 0.12
-        }
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 8)
-            configuration.label
-                .font(.system(size: 11, weight: .semibold))
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(role == .warning ? Brand.warning : Color.primary)
-                .padding(.horizontal, iconOnly ? 0 : 8)
-                .frame(minWidth: 28, minHeight: 28)
-                .background(tone.opacity(fillOpacity), in: shape)
-                .overlay {
-                    shape.strokeBorder(
-                        role == .quiet ? Brand.hairline : tone.opacity(hovered ? 0.50 : 0.30),
-                        lineWidth: 0.8
-                    )
-                    .allowsHitTesting(false)
-                }
-                .contentShape(shape)
-                .opacity(enabled ? 1 : 0.48)
-                .onHover { hovered = $0 }
-        }
     }
 }
