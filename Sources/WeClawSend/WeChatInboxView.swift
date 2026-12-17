@@ -2,67 +2,331 @@ import SwiftUI
 
 struct WeChatInboxView: View {
     @ObservedObject var model: AppModel
+    @State private var query = ""
+    @State private var filter: Filter = .all
+
+    private enum Filter: String, CaseIterable {
+        case all = "全部", saved = "已保存", pending = "待处理", failed = "失败"
+
+        func includes(_ item: WeChatInboxItem) -> Bool {
+            switch self {
+            case .all: true
+            case .saved: item.saved
+            case .pending: !item.saved && item.failure == nil
+            case .failed: item.failure != nil
+            }
+        }
+    }
+
+    private var visibleItems: [WeChatInboxItem] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.inboxItems.filter { item in
+            filter.includes(item) && (term.isEmpty || item.name.localizedStandardContains(term))
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Button {
-                    model.showsInbox = false
-                } label: {
-                    Image(systemName: "chevron.left")
-                }
-                .accessibilityLabel("返回")
-                Text("微信收件箱").font(.headline)
-                Spacer()
-                Toggle("在本机收件", isOn: Binding(get: { model.inboxEnabled }, set: model.setInboxEnabled))
-                    .controlSize(.small)
+        VStack(spacing: 0) {
+            header
+            Divider().opacity(0.4)
+            controlCard
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
+            if !model.inboxItems.isEmpty {
+                searchControls
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
             }
-            Text(model.inboxConnectionNotice ?? "把附件发给已扫码绑定的 ClawBot。附件只保存在这台 Mac，不自动转发。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if !model.weChatStatus.isOnline {
-                Button("微信扫码登录") {
-                    model.showsInbox = false
-                    model.showsServices = true
-                    model.beginWeChatLogin()
-                }
-            }
-            if model.inboxItems.isEmpty {
-                Spacer()
-                Text(model.inboxEnabled ? "还没有收到附件" : "开启收件后，新附件会出现在这里")
+            contentList
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider().opacity(0.4)
+            footer
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Button {
+                model.showsInbox = false
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                Spacer()
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 9) {
-                        ForEach(model.inboxItems) { item in
-                            HStack(alignment: .center, spacing: 8) {
-                                Image(systemName: "doc")
-                                    .foregroundStyle(.secondary)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.name).lineLimit(1).truncationMode(.middle).help(item.name)
-                                    Text(item.failure ?? (item.saved ? item.kindLabel + " · 已保存" : "等待下载"))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 4)
-                                if item.saved {
-                                    Button("Finder") { model.revealInboxItem(item) }
-                                    if model.shelfEnabled {
-                                        Button("入篮") { model.addInboxItemToBasket(item) }
-                                    }
-                                } else if item.failure != nil, item.reference != nil {
-                                    Button("重试") { model.retryInboxItem(item) }.disabled(!model.inboxEnabled)
-                                }
-                            }
-                            .controlSize(.small)
-                            Divider()
+                    .frame(width: 24, height: 24)
+                    .matteChrome(in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("返回发送")
+            .accessibilityLabel("返回")
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("微信收件箱")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(Brand.name)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            StatusChip(kind: statusChipKind, text: statusChipText)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+    }
+
+    private var controlCard: some View {
+        SectionCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "tray")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Color.primary.opacity(0.05)))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("在本机收件")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text(model.inboxConnectionNotice ?? "接收发给 ClawBot 的文件、图片、视频和语音")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: Binding(
+                        get: { model.inboxEnabled },
+                        set: { model.setInboxEnabled($0) }
+                    ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .tint(Brand.controlAccent)
+                        .accessibilityLabel("在本机收件")
+                }
+
+                if !model.weChatStatus.isOnline {
+                    Divider().opacity(0.35)
+                    HStack(spacing: 8) {
+                        Text("需先扫码登录微信后才能收件")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 6)
+                        Button("扫码登录") {
+                            model.showsInbox = false
+                            model.showsServices = true
+                            model.beginWeChatLogin()
                         }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Brand.action)
+                        .controlSize(.mini)
                     }
                 }
             }
         }
-        .padding(16)
+    }
+
+    private var searchControls: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("搜索文件名", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .accessibilityLabel("搜索文件名")
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清空搜索")
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(Brand.surface, in: RoundedRectangle(cornerRadius: 6))
+            Picker("按状态筛选", selection: $filter) {
+                ForEach(Filter.allCases, id: \.self) { option in
+                    Text(option.rawValue).tag(option)
+                }
+            }
+            .labelsHidden()
+            .accessibilityLabel("按状态筛选")
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
+    private var contentList: some View {
+        let items = visibleItems
+        if model.inboxItems.isEmpty {
+            if !model.weChatStatus.isOnline {
+                emptyState("还未连接微信", subtitle: "扫码登录后，发给 ClawBot 的附件会显示在这里。")
+            } else if !model.inboxEnabled {
+                emptyState("收件已暂停", subtitle: "打开「在本机收件」后开始接收新附件。")
+            } else {
+                emptyState("还没有收到附件", subtitle: "发给 ClawBot 的文件会保存在这台 Mac。")
+            }
+        } else if items.isEmpty {
+            emptyState("没有符合条件的附件", subtitle: "试试换个关键词，或切回「全部」。", icon: "magnifyingglass")
+        } else {
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(items) { item in
+                        inboxRow(item)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+            }
+            .background(CompactScrollViewConfigurator())
+        }
+    }
+
+    private func emptyState(_ title: String, subtitle: String, icon: String = "tray") -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 22))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+            Text(subtitle)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func inboxRow(_ item: WeChatInboxItem) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: symbolName(for: item.kind))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(item.failure != nil ? Brand.danger : .secondary)
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(item.name)
+
+                Text(itemSubtitle(item))
+                    .font(.system(size: 11))
+                    .foregroundStyle(item.failure != nil ? Brand.danger : .secondary)
+                    .lineLimit(item.failure != nil ? 2 : 1)
+            }
+
+            Spacer(minLength: 6)
+
+            if item.saved {
+                HStack(spacing: 5) {
+                    Button("定位") { model.revealInboxItem(item) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("在 Finder 中显示附件")
+                        .accessibilityLabel("在 Finder 中显示")
+                    if model.shelfEnabled {
+                        Button("入篮") { model.addInboxItemToBasket(item) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                    }
+                }
+            } else if item.failure != nil, item.reference != nil {
+                Button("重试") { model.retryInboxItem(item) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(!model.inboxEnabled)
+            } else if model.inboxDownloadingID == item.id {
+                ProgressView()
+                    .controlSize(.mini)
+                    .accessibilityLabel("正在下载")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: Brand.radiusControl, style: .continuous)
+                .fill(Brand.surface)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: Brand.radiusControl, style: .continuous)
+                .stroke(Brand.hairline, lineWidth: 0.8)
+        }
+    }
+
+    private var footer: some View {
+        let savedCount = model.inboxItems.filter(\.saved).count
+        let isFiltering = filter != .all || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let summary = if model.inboxItems.isEmpty {
+            "保存在本机"
+        } else if isFiltering {
+            "显示 \(visibleItems.count) / \(model.inboxItems.count) 项"
+        } else {
+            "已保存 \(savedCount) / \(model.inboxItems.count) 项"
+        }
+        return HStack {
+            Text(summary)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text("不自动转发或打开")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 38)
+    }
+
+    private var statusChipKind: StatusChip.Kind {
+        if !model.weChatStatus.isOnline { return .offline }
+        if model.inboxEnabled { return .ready }
+        return .checking
+    }
+
+    private var statusChipText: String {
+        if !model.weChatStatus.isOnline { return "未登录" }
+        return model.inboxEnabled ? "收件中" : "已暂停"
+    }
+
+    private func symbolName(for kind: Int) -> String {
+        switch kind {
+        case 2: "photo"
+        case 3: "waveform"
+        case 5: "film"
+        default: "doc"
+        }
+    }
+
+    private func itemSubtitle(_ item: WeChatInboxItem) -> String {
+        if let failure = item.failure { return failure }
+        var parts = [item.kindLabel]
+        if let expectedSize = item.expectedSize, expectedSize > 0 {
+            parts.append(formatBytes(Int64(expectedSize)))
+        }
+        if item.saved {
+            parts.append("已保存")
+        } else if !model.inboxEnabled {
+            parts.append("已暂停")
+        } else if model.inboxDownloadingID == item.id {
+            parts.append("下载中")
+        } else if let attempt = item.retryCount, item.retryAfter != nil {
+            parts.append("等待自动重试（\(attempt)/3）")
+        } else {
+            parts.append("排队中")
+        }
+        return parts.joined(separator: " · ")
     }
 }

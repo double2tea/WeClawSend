@@ -254,6 +254,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // Finder relaunch should reveal the menu-bar panel without opening another instance.
+        showPopover()
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         fileExportCleanupTimer?.invalidate()
         finderShortcutController.stop()

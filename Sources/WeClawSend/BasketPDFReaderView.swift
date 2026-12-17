@@ -178,7 +178,7 @@ struct BasketPDFReaderView: View {
         .foregroundStyle(.primary)
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
-        .background(.regularMaterial, in: Capsule())
+        .background(Brand.floatingSurface, in: Capsule())
         .overlay {
             Capsule()
                 .stroke(Color.primary.opacity(0.12), lineWidth: 1)

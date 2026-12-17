@@ -250,7 +250,6 @@ struct ShelfView: View {
             }
         }
         .animation(reduceMotion ? nil : Brand.Motion.panel, value: session.isCollapsed)
-        .animation(reduceMotion ? nil : Brand.Motion.panel, value: session.presentationMode)
     }
 
     private var readerTransition: AnyTransition {
@@ -275,15 +274,11 @@ struct ShelfView: View {
 
     private var shelfBackground: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(.regularMaterial)
-            .opacity(shelf.backgroundOpacity)
+            .fill(Brand.panelSurface)
             .overlay {
+                // Keep the existing preference as tint intensity, never as desktop bleed-through.
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(Color(nsColor: .windowBackgroundColor).opacity(0.3 * shelf.backgroundOpacity))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(shelf.color.color.opacity(shelf.color == .graphite ? 0.025 : 0.08))
+                    .fill(shelf.color.color.opacity((shelf.color == .graphite ? 0.04 : 0.13) * shelf.backgroundOpacity))
             }
     }
 
@@ -307,7 +302,7 @@ struct ShelfView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
                 Text(collapsedSubtitle)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -460,8 +455,7 @@ struct ShelfView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .animation(reduceMotion ? nil : Brand.Motion.page, value: session.focusedItemID)
-        } else {
+            } else {
             BasketReaderErrorView(
                 title: "阅读项目不可用",
                 message: "项目可能已被移除或移动。",
@@ -537,7 +531,7 @@ struct ShelfView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(shelf.title)
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -600,7 +594,7 @@ struct ShelfView: View {
                         .fixedSize()
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
-                        .background(.regularMaterial, in: Capsule())
+                        .background(Brand.floatingSurface, in: Capsule())
                         .offset(y: 32)
                         .allowsHitTesting(false)
                 }
@@ -753,7 +747,7 @@ struct ShelfView: View {
                 }
             }
             Text(basketSummary)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .overlay {
@@ -938,12 +932,11 @@ struct ShelfView: View {
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 8)
-                .animation(reduceMotion ? nil : Brand.Motion.page, value: session.displayMode)
-                .animation(reduceMotion ? nil : Brand.Motion.page, value: shelf.items.map(\.id))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .coordinateSpace(name: itemListCoordinateSpace)
             .onPreferenceChange(ShelfItemFramePreferenceKey.self) { frames in
+                guard itemFrames != frames else { return }
                 itemFrames = frames
             }
             .overlay(alignment: .topLeading) {
@@ -1198,8 +1191,8 @@ struct ShelfView: View {
                     Text(isDropTargeted ? "松开以加入" : "单击或拖入文件，或按 ⌘V 粘贴")
                         .font(.system(size: 12.5, weight: .semibold))
                     Text("支持文件与纯文本 · 空格预览")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1228,7 +1221,7 @@ struct ShelfView: View {
             .foregroundStyle(.primary)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(.regularMaterial, in: Capsule(style: .continuous))
+            .background(Brand.floatingSurface, in: Capsule(style: .continuous))
             .overlay {
                 Capsule(style: .continuous)
                     .stroke(Brand.hairline, lineWidth: 0.8)
@@ -1939,7 +1932,7 @@ private struct FileBasketAppearanceEditor: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("背景透明度")
+                    Text("背景色浓度")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -2242,7 +2235,7 @@ private struct ShelfItemRow: View {
                 rowActions
                     .padding(.leading, 10)
                     .padding(.vertical, 2)
-                    .background(.regularMaterial, in: Capsule(style: .continuous))
+                    .background(Brand.floatingSurface, in: Capsule(style: .continuous))
                     .padding(.trailing, 4)
                     .transition(.opacity)
             }
@@ -2312,7 +2305,7 @@ private struct ShelfItemRow: View {
             Spacer(minLength: 8)
 
             Text(detailText)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .opacity(isHovered ? 0 : 1)

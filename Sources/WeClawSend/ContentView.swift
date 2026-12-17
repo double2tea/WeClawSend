@@ -45,7 +45,6 @@ struct ContentView: View {
     @State private var pendingTransferDeletionID: UUID?
     @State private var transferFilter: TransferHistoryFilter = .all
     @State private var hoveredTransferFilter: TransferHistoryFilter?
-    @Namespace private var transferFilterNamespace
 
     init(
         model: AppModel,
@@ -66,24 +65,8 @@ struct ContentView: View {
                 WeChatInboxView(model: model)
             } else if model.showsServices {
                 ServicesView(model: model)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .opacity.combined(with: .offset(x: 14)),
-                                removal: .opacity
-                            )
-                    )
             } else {
                 sendView
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .opacity.combined(with: .offset(x: -10)),
-                                removal: .opacity
-                            )
-                    )
                     .overlay {
                         if let selection = model.pendingSendSelection {
                             timingOverlay(selection)
@@ -92,9 +75,8 @@ struct ContentView: View {
                     .animation(reduceMotion ? nil : Brand.Motion.page, value: model.pendingSendSelection)
             }
         }
-        .animation(reduceMotion ? nil : Brand.Motion.page, value: model.showsServices)
         .frame(width: Brand.panelWidth, height: Brand.panelHeight)
-        .background(Color.clear)
+        .background(Brand.panelSurface)
         .overlay(alignment: .top) {
             if let notice = model.transientNotice {
                 Label(notice, systemImage: "bell.fill")
@@ -103,14 +85,14 @@ struct ContentView: View {
                     .lineLimit(2)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .glassChrome(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .matteChrome(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .stroke(Brand.hairline, lineWidth: 1)
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 10)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(.opacity)
                     .allowsHitTesting(false)
             } else if let update = model.appUpdateNotice {
                 AppUpdateNoticeCard(
@@ -120,11 +102,11 @@ struct ContentView: View {
                 )
                 .padding(.horizontal, 18)
                 .padding(.top, 62)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25, extraBounce: 0), value: model.transientNotice)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25, extraBounce: 0), value: model.appUpdateNotice)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.transientNotice)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.appUpdateNotice)
         .alert(
             Brand.name,
             isPresented: Binding(
@@ -236,146 +218,166 @@ struct ContentView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .tracking(-0.2)
             Spacer(minLength: 8)
-            Text(headerStatusText)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-            Circle()
-                .fill(headerStatusColor)
-                .frame(width: 6, height: 6)
-            Button {
-                model.showsInbox = true
-            } label: {
-                Image(systemName: "tray.and.arrow.down")
-                    .frame(width: 26, height: 26)
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(headerStatusColor)
+                    .frame(width: 6, height: 6)
+                Text(headerStatusText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
-            .help("微信收件箱")
-            .accessibilityLabel("微信收件箱")
-            if model.shelfEnabled {
-                Menu {
-                    if fileBaskets.baskets.isEmpty {
-                        Button {
-                            fileBasketCommands.create()
-                        } label: {
-                            Label("新建文件篮", systemImage: "plus")
-                        }
-                    } else {
-                        Button {
-                            fileBasketCommands.toggleRecent()
-                        } label: {
-                            Label("显示或关闭最近文件篮", systemImage: "rectangle.stack")
-                        }
-
-                        Button {
-                            fileBasketCommands.create()
-                        } label: {
-                            Label("新建文件篮", systemImage: "plus")
-                        }
-                    }
-
-                    Divider()
-
-                    if !fileBaskets.baskets.isEmpty {
-                        Button(
-                            "\(fileBaskets.baskets.count) 个文件篮 · 共 \(fileBaskets.totalItemCount) 个项目"
-                        ) {}
-                        .disabled(true)
-
-                        ForEach(fileBaskets.baskets, id: \.id) { basket in
-                            Button {
-                                fileBasketCommands.show(basket.id)
-                            } label: {
-                                Label(
-                                    "\(basket.title) · \(basket.items.count) 个项目",
-                                    systemImage: basket.id == fileBaskets.recentBasketID
-                                        ? "clock.arrow.circlepath"
-                                        : "rectangle.stack"
-                                )
-                            }
-                        }
-
-                        Divider()
-
-                        Button("显示全部文件篮", action: fileBasketCommands.showAll)
-                        Button("关闭全部文件篮", action: fileBasketCommands.closeAll)
-
-                        Divider()
-
-                        Menu("删除文件篮") {
-                            ForEach(fileBaskets.baskets, id: \.id) { basket in
-                                Button("\(basket.title) · \(basket.items.count) 个项目", role: .destructive) {
-                                    requestBasketDeletion(basket)
-                                }
-                            }
-                        }
-                        Divider()
-                        Button("删除全部文件篮…", role: .destructive) {
-                            pendingBasketDeletion = .all
-                        }
-                    } else {
-                        Button("还没有文件篮") {}
-                            .disabled(true)
-                    }
-
-                    Divider()
-
-                    Toggle(
-                        "重启后恢复文件篮",
-                        isOn: Binding(
-                            get: { model.shelfRestoreOnLaunch },
-                            set: { model.setShelfRestoreOnLaunch($0) }
-                        )
-                    )
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color.primary.opacity(0.045))
+            )
+            HStack(spacing: 6) {
+                Button {
+                    model.queueHoverSelection = nil
+                    model.showsInbox = true
                 } label: {
-                    Image(systemName: fileBaskets.baskets.isEmpty ? "rectangle.stack.badge.plus" : "rectangle.stack")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
-                        .glassChrome(in: Circle(), interactive: true)
-                        .contentShape(Circle())
+                    toolbarIcon("tray")
                         .overlay(alignment: .topTrailing) {
-                            if !fileBaskets.baskets.isEmpty {
-                                Text(fileBaskets.baskets.count > 9 ? "9+" : String(fileBaskets.baskets.count))
-                                    .font(.system(size: 8, weight: .bold, design: .rounded))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.primary)
-                                    .padding(.horizontal, fileBaskets.baskets.count > 9 ? 3 : 0)
-                                    .frame(minWidth: 14, minHeight: 14)
-                                    .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
-                                    .offset(x: 3, y: -1)
+                            if let indicatorColor = inboxIndicatorColor {
+                                Circle()
+                                    .fill(indicatorColor)
+                                    .frame(width: 6, height: 6)
+                                    .offset(x: -2, y: 2)
                             }
                         }
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(fileBaskets.baskets.isEmpty ? "新建和管理文件篮" : "查看和管理文件篮")
-                .accessibilityLabel("文件篮，当前有 \(fileBaskets.baskets.count) 个")
-            }
-            Button {
-                model.queueHoverSelection = nil
-                model.showsServices = true
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .glassChrome(in: Circle(), interactive: true)
-                    .contentShape(Circle())
-                    .overlay(alignment: .topTrailing) {
-                        if model.hasAppUpdate {
-                            Circle()
-                                .fill(Brand.danger)
-                                .frame(width: 6, height: 6)
-                                .offset(x: -2, y: 2)
+                .buttonStyle(.plain)
+                .help("微信收件箱")
+                .accessibilityLabel("微信收件箱")
+                .accessibilityValue(inboxIndicatorColor != nil ? "有附件下载失败" : "")
+                if model.shelfEnabled {
+                    Menu {
+                        if fileBaskets.baskets.isEmpty {
+                            Button {
+                                fileBasketCommands.create()
+                            } label: {
+                                Label("新建文件篮", systemImage: "plus")
+                            }
+                        } else {
+                            Button {
+                                fileBasketCommands.toggleRecent()
+                            } label: {
+                                Label("显示或关闭最近文件篮", systemImage: "rectangle.stack")
+                            }
+
+                            Button {
+                                fileBasketCommands.create()
+                            } label: {
+                                Label("新建文件篮", systemImage: "plus")
+                            }
                         }
+
+                        Divider()
+
+                        if !fileBaskets.baskets.isEmpty {
+                            Button(
+                                "\(fileBaskets.baskets.count) 个文件篮 · 共 \(fileBaskets.totalItemCount) 个项目"
+                            ) {}
+                            .disabled(true)
+
+                            ForEach(fileBaskets.baskets, id: \.id) { basket in
+                                Button {
+                                    fileBasketCommands.show(basket.id)
+                                } label: {
+                                    Label(
+                                        "\(basket.title) · \(basket.items.count) 个项目",
+                                        systemImage: basket.id == fileBaskets.recentBasketID
+                                            ? "clock.arrow.circlepath"
+                                            : "rectangle.stack"
+                                    )
+                                }
+                            }
+
+                            Divider()
+
+                            Button("显示全部文件篮", action: fileBasketCommands.showAll)
+                            Button("关闭全部文件篮", action: fileBasketCommands.closeAll)
+
+                            Divider()
+
+                            Menu("删除文件篮") {
+                                ForEach(fileBaskets.baskets, id: \.id) { basket in
+                                    Button("\(basket.title) · \(basket.items.count) 个项目", role: .destructive) {
+                                        requestBasketDeletion(basket)
+                                    }
+                                }
+                            }
+                            Divider()
+                            Button("删除全部文件篮…", role: .destructive) {
+                                pendingBasketDeletion = .all
+                            }
+                        } else {
+                            Button("还没有文件篮") {}
+                                .disabled(true)
+                        }
+
+                        Divider()
+
+                        Toggle(
+                            "重启后恢复文件篮",
+                            isOn: Binding(
+                                get: { model.shelfRestoreOnLaunch },
+                                set: { model.setShelfRestoreOnLaunch($0) }
+                            )
+                        )
+                    } label: {
+                        toolbarIcon(fileBaskets.baskets.isEmpty ? "rectangle.stack.badge.plus" : "rectangle.stack")
+                            .overlay(alignment: .topTrailing) {
+                                if !fileBaskets.baskets.isEmpty {
+                                    Text(fileBaskets.baskets.count > 9 ? "9+" : String(fileBaskets.baskets.count))
+                                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.primary)
+                                        .padding(.horizontal, fileBaskets.baskets.count > 9 ? 3 : 0)
+                                        .frame(minWidth: 14, minHeight: 14)
+                                        .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
+                                        .offset(x: 3, y: -1)
+                                }
+                            }
                     }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help(fileBaskets.baskets.isEmpty ? "新建和管理文件篮" : "查看和管理文件篮")
+                    .accessibilityLabel("文件篮，当前有 \(fileBaskets.baskets.count) 个")
+                }
+                Button {
+                    model.queueHoverSelection = nil
+                    model.showsServices = true
+                } label: {
+                    toolbarIcon("ellipsis")
+                        .overlay(alignment: .topTrailing) {
+                            if model.hasAppUpdate {
+                                Circle()
+                                    .fill(Brand.danger)
+                                    .frame(width: 6, height: 6)
+                                    .offset(x: -2, y: 2)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .help("设置")
             }
-            .buttonStyle(.plain)
-            .help("设置")
+            .padding(.horizontal, 4)
+            .background(Brand.surface, in: RoundedRectangle(cornerRadius: 10))
+
         }
         .padding(.horizontal, 18)
         .frame(height: 52)
+    }
+
+    private func toolbarIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 28, height: 28)
+            .contentShape(Circle())
     }
 
     private func requestBasketDeletion(_ basket: ShelfModel) {
@@ -435,6 +437,11 @@ struct ContentView: View {
         return model.isReady ? Brand.success : Brand.danger
     }
 
+    private var inboxIndicatorColor: Color? {
+        if model.inboxItems.contains(where: { $0.failure != nil }) { return Brand.danger }
+        return nil
+    }
+
     // MARK: - Drop zone（无大 Logo，极简线框）
 
     private var dropZone: some View {
@@ -450,7 +457,7 @@ struct ContentView: View {
 
                 Text(dropZoneSubtitle)
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 100)
@@ -550,7 +557,7 @@ struct ContentView: View {
         HStack(spacing: 10) {
             Text("发送任务")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .textCase(.uppercase)
                 .tracking(0.6)
 
@@ -617,27 +624,15 @@ struct ContentView: View {
                 .background {
                     if isSelected {
                         RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .fill(Color.primary.opacity(0.085))
-                            .shadow(color: Color.black.opacity(0.08), radius: 2, y: 1)
-                            .matchedGeometryEffect(
-                                id: "transferFilterPill",
-                                in: transferFilterNamespace
-                            )
+                            .fill(Brand.tabPillFill)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                    .stroke(Brand.tabPillBorder, lineWidth: 0.75)
+                            }
+
                     } else if isHovered {
                         RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                             .fill(Color.primary.opacity(0.045))
-                    }
-                }
-                .overlay(alignment: .bottom) {
-                    if isSelected {
-                        Capsule(style: .continuous)
-                            .fill(Brand.accent)
-                            .frame(width: 14, height: 1.5)
-                            .offset(y: -1.5)
-                            .matchedGeometryEffect(
-                                id: "transferFilterUnderline",
-                                in: transferFilterNamespace
-                            )
                     }
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
@@ -656,20 +651,20 @@ struct ContentView: View {
 
     @ViewBuilder
     private var transferList: some View {
-        if filteredScheduledSends.isEmpty, filteredTransfers.isEmpty {
+        let transfers = filteredTransfers
+        let plans = filteredScheduledSends
+        if plans.isEmpty, transfers.isEmpty {
             VStack(spacing: 6) {
                 Text(transferEmptyTitle)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
                 Text(transferEmptySubtitle)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.bottom, 12)
         } else {
-            let transfers = filteredTransfers
-            let plans = filteredScheduledSends
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if !plans.isEmpty {
@@ -720,9 +715,6 @@ struct ContentView: View {
                 .padding(.leading, 18)
                 .padding(.trailing, 8)
                 .padding(.bottom, 8)
-                .animation(reduceMotion ? nil : Brand.Motion.quick, value: transferFilter)
-                .animation(reduceMotion ? nil : Brand.Motion.quick, value: filteredTransfers.map(\.id))
-                .animation(reduceMotion ? nil : Brand.Motion.quick, value: filteredScheduledSends.map(\.id))
             }
             .background(CompactScrollViewConfigurator())
         }
@@ -773,7 +765,7 @@ struct ContentView: View {
         HStack {
             Text(title)
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             Spacer()
         }
         .padding(.horizontal, 2)
@@ -913,14 +905,10 @@ struct ContentView: View {
                     ProgressView(value: transfer.progress ?? 0)
                         .progressViewStyle(.linear)
                         .tint(Brand.accent)
-                        .animation(
-                            reduceMotion ? nil : .linear(duration: 0.14),
-                            value: transfer.progress
-                        )
                 }
                 Text(progressDetail(transfer))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             } else if transfer.status == .queued {
                 ProgressView()
@@ -933,11 +921,11 @@ struct ContentView: View {
                     Text(relativeTime(transfer.date))
                 }
                 .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
 
                 if let message = displayedFailureMessage(transfer) {
                     Text(message)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(Brand.danger)
                         .lineLimit(2)
                 }
@@ -1017,7 +1005,7 @@ struct ContentView: View {
             } else {
                 Text("就绪")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
             }
             Spacer(minLength: 12)
@@ -1047,7 +1035,7 @@ private struct AppUpdateNoticeCard: View {
                     Text("发现新版本 v\(notice.version.description)")
                         .font(.system(size: 13, weight: .semibold))
                     Text("更新内容")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -1092,7 +1080,7 @@ private struct AppUpdateNoticeCard: View {
             }
         }
         .padding(14)
-        .glassChrome(in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .matteChrome(in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .stroke(Brand.hairline, lineWidth: 1)

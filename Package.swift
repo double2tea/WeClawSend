@@ -11,7 +11,11 @@ let package = Package(
     ],
     targets: [
         .systemLibrary(name: "CCommonCrypto"),
-        .executableTarget(name: "WeClawCLI"),
+        // main.swift plus @main fails on toolchains that compile main.swift as top-level code.
+        .executableTarget(
+            name: "WeClawCLI",
+            swiftSettings: [.unsafeFlags(["-parse-as-library"])]
+        ),
         .executableTarget(
             name: "WeClawSend",
             dependencies: ["CCommonCrypto"]

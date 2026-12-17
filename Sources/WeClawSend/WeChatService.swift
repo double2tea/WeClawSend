@@ -753,6 +753,7 @@ actor WeChatService {
 
     // Binding, send recovery and the inbox share one serialized stream and cursor.
     private var updatesInFlight = false
+    private var contextUpdateRevision: UInt64 = 0
 
     func pollInbox() async throws {
         await bootstrapCredentials()
@@ -764,13 +765,16 @@ actor WeChatService {
         credentials original: WeChatCredentials,
         requiresNewToken: Bool
     ) async throws -> String {
+        let startingRevision = contextUpdateRevision
         while true {
             try Task.checkCancellation()
             guard let current = credentials, current.botID == original.botID,
                   current.botToken == original.botToken, current.userID == original.userID,
                   current.baseURL == original.baseURL else { throw WeChatError.notLoggedIn }
             if let token = current.contextToken, !token.isEmpty,
-               !requiresNewToken || token != original.contextToken { return token }
+               token != original.contextToken || (!requiresNewToken && contextUpdateRevision != startingRevision) {
+                return token
+            }
             try await pollInboundRound(expected: original)
         }
     }
@@ -815,6 +819,9 @@ actor WeChatService {
         if refreshed != current {
             try store.save(refreshed)
             credentials = refreshed
+        }
+        if newest != nil {
+            contextUpdateRevision &+= 1
         }
         if (response.messages ?? []).isEmpty {
             try await Task.sleep(for: .milliseconds(250))

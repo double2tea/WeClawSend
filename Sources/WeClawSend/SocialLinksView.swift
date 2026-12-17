@@ -39,7 +39,7 @@ struct DataSafetyHint: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(width: 248, alignment: .leading)
             .padding(10)
-            .glassChrome(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .matteChrome(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(Brand.hairline, lineWidth: 1)

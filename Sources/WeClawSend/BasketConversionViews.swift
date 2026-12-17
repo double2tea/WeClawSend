@@ -83,9 +83,7 @@ struct BasketConversionSettingsView: View {
                 ForEach(ConversionSettingsPage.allCases) { option in
                     Button {
                         guard page != option else { return }
-                        withAnimation(reduceMotion ? nil : Brand.Motion.page) {
-                            page = option
-                        }
+                        page = option
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: option.systemImage)
@@ -99,7 +97,12 @@ struct BasketConversionSettingsView: View {
                             .background {
                                 if page == option {
                                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(Color.primary.opacity(0.085))
+                                        .fill(Brand.tabPillFill)
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .stroke(Brand.tabPillBorder, lineWidth: 0.75)
+                                        }
+                                        .shadow(color: Color.black.opacity(0.07), radius: 2, y: 1)
                                         .matchedGeometryEffect(
                                             id: "conversionPagePill",
                                             in: pageIndicatorNamespace
@@ -114,6 +117,7 @@ struct BasketConversionSettingsView: View {
             }
             .padding(3)
             .background(Brand.surface, in: RoundedRectangle(cornerRadius: 10))
+            .animation(reduceMotion ? nil : Brand.Motion.page, value: page)
             .padding(.horizontal, 14)
             .padding(.top, 4)
             .padding(.bottom, 10)
@@ -131,23 +135,20 @@ struct BasketConversionSettingsView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.leading, 16)
-                .padding(.trailing, 26)
+                .padding(.horizontal, 14)
                 .padding(.top, 6)
                 .padding(.bottom, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(CompactScrollViewConfigurator())
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 5)))
             }
+            .background(CompactScrollViewConfigurator())
             .id(page)
-            .animation(reduceMotion ? nil : Brand.Motion.quick, value: page)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if page.category != nil {
                 Divider().opacity(0.4)
                 HStack(spacing: 12) {
                     Text(savedMessage ?? "")
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
@@ -226,7 +227,7 @@ struct BasketConversionSettingsView: View {
                                         .accessibilityHidden(true)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(preset.name).fontWeight(.medium).foregroundStyle(.primary)
-                                        Text(preset.summary).font(.system(size: 10)).foregroundStyle(.secondary)
+                                        Text(preset.summary).font(.system(size: 11)).foregroundStyle(.secondary)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -467,14 +468,14 @@ struct BasketConversionBar: View {
                             .fontWeight(.medium)
                         if !controller.outputs.isEmpty {
                             Text(controller.sizeSummary)
-                                .font(.system(size: 10))
+                                .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
                         }
                         if controller.skippedCount > 0 {
                             Text("已跳过 \(controller.skippedCount) 个不匹配项目")
-                                .font(.system(size: 10))
+                                .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
                     }

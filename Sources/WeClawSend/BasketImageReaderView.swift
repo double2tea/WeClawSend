@@ -144,7 +144,7 @@ struct BasketImageReaderView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
+        .background(Brand.floatingSurface, in: Capsule())
         .overlay {
             Capsule()
                 .stroke(Color.primary.opacity(0.12), lineWidth: 1)

@@ -28,13 +28,39 @@ enum Brand {
     static let logoBottom = Color(red: 18 / 255, green: 18 / 255, blue: 20 / 255)
     static let logoInk = Color.white
 
-    static let surface = Color.primary.opacity(0.035)
-    static let surfaceElevated = Color.primary.opacity(0.05)
-    static let hairline = Color.primary.opacity(0.08)
+    // Opaque, appearance-aware bases keep labels readable over any desktop.
+    static let panelSurface = Color(nsColor: .windowBackgroundColor)
+    static let floatingSurface = Color(nsColor: .controlBackgroundColor)
+    static let surface = adaptiveColor(
+        light: NSColor(srgbRed: 0.94, green: 0.945, blue: 0.955, alpha: 1),
+        dark: NSColor(srgbRed: 0.17, green: 0.175, blue: 0.19, alpha: 1)
+    )
+    static let surfaceElevated = adaptiveColor(
+        light: NSColor(srgbRed: 0.90, green: 0.91, blue: 0.925, alpha: 1),
+        dark: NSColor(srgbRed: 0.22, green: 0.23, blue: 0.25, alpha: 1)
+    )
+    static let hairline = Color.primary.opacity(0.14)
+    static let tabPillFill = adaptiveColor(
+        light: NSColor.white,
+        dark: NSColor(srgbRed: 0.28, green: 0.29, blue: 0.32, alpha: 1)
+    )
+    static let tabPillBorder = adaptiveColor(
+        light: NSColor.black.withAlphaComponent(0.07),
+        dark: NSColor.white.withAlphaComponent(0.12)
+    )
 
-    static let success = Color(red: 46 / 255, green: 125 / 255, blue: 86 / 255)
-    static let danger = Color(red: 180 / 255, green: 56 / 255, blue: 50 / 255)
-    static let warning = Color(red: 170 / 255, green: 120 / 255, blue: 40 / 255)
+    static let success = adaptiveColor(
+        light: NSColor(srgbRed: 0.13, green: 0.40, blue: 0.27, alpha: 1),
+        dark: NSColor(srgbRed: 0.49, green: 0.86, blue: 0.66, alpha: 1)
+    )
+    static let danger = adaptiveColor(
+        light: NSColor(srgbRed: 0.69, green: 0.15, blue: 0.12, alpha: 1),
+        dark: NSColor(srgbRed: 1.00, green: 0.56, blue: 0.53, alpha: 1)
+    )
+    static let warning = adaptiveColor(
+        light: NSColor(srgbRed: 0.53, green: 0.33, blue: 0.09, alpha: 1),
+        dark: NSColor(srgbRed: 0.96, green: 0.78, blue: 0.46, alpha: 1)
+    )
 
     static let fileInk = Color.secondary
     static let fileVideo = Color.secondary
@@ -209,15 +235,10 @@ struct SectionCard<Content: View>: View {
 }
 
 extension View {
-    func glassChrome<S: Shape>(
-        in shape: S,
-        tint: Color? = nil,
-        interactive: Bool = false
-    ) -> some View {
-        var glass = interactive ? Glass.regular.interactive() : Glass.regular
-        if let tint {
-            glass = glass.tint(tint)
+    func matteChrome<S: Shape>(in shape: S, tint: Color? = nil) -> some View {
+        background {
+            shape.fill(Brand.floatingSurface)
+                .overlay { shape.fill(tint?.opacity(0.10) ?? Brand.surface.opacity(0.75)) }
         }
-        return glassEffect(glass, in: shape)
     }
 }

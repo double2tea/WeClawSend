@@ -118,6 +118,8 @@ enum InboxFailure: LocalizedError {
         switch self {
         case .invalidMedia: "微信没有提供可用的附件信息"
         case .tooLarge: "附件超过本机收件上限（512 MiB）"
+        case .download(401), .download(403), .download(404), .download(410):
+            "微信附件已不可下载，请让对方重新发送"
         case let .download(code): "微信附件下载失败（HTTP \(code)）"
         case .integrity: "文件大小或校验不匹配，请重新发送"
         }
@@ -136,6 +138,45 @@ struct WeChatInboxItem: Codable, Equatable, Sendable, Identifiable {
     let expectedMD5: String?
     var saved = false
     var failure: String? = nil
+    // Optional on disk so older versions and existing records remain readable.
+    var retryCount: Int? = nil
+    var retryAfter: Date? = nil
+
+    func isReadyToDownload(for account: String?, now: Date = .now) -> Bool {
+        self.account == account && !saved && failure == nil && reference != nil
+            && (retryAfter.map { $0 <= now } ?? true)
+    }
+
+    mutating func recordDownloadFailure(_ error: Error, now: Date = .now) {
+        let transient: Bool
+        switch error {
+        case let InboxFailure.download(code):
+            transient = [408, 425, 429].contains(code) || (500...599).contains(code)
+        case let error as URLError:
+            transient = [.timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+                         .networkConnectionLost, .notConnectedToInternet,
+                         .resourceUnavailable, .dataNotAllowed].contains(error.code)
+        default:
+            transient = false
+        }
+        let delays: [TimeInterval] = [5, 20, 60]
+        let attempt = max(0, retryCount ?? 0)
+        if transient, attempt < delays.count {
+            retryCount = attempt + 1
+            retryAfter = now.addingTimeInterval(delays[attempt])
+            failure = nil
+        } else {
+            retryAfter = nil
+            failure = (error as? InboxFailure)?.localizedDescription
+                ?? (transient ? "网络仍不可用，连接恢复后可手动重试" : "无法保存附件，请重试")
+        }
+    }
+
+    mutating func resetDownloadRetry() {
+        failure = nil
+        retryCount = nil
+        retryAfter = nil
+    }
 
     var kindLabel: String {
         switch kind {
@@ -218,7 +259,7 @@ struct WeChatInboxStore: Sendable {
                       item.id == id, Self.safeName(item.name, fallback: "") == item.name, !item.name.isEmpty
                 else { return nil }
                 return item
-            }.sorted { $0.date > $1.date }
+            }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
     }
 
     func write(_ item: WeChatInboxItem) throws {
@@ -315,7 +356,7 @@ struct WeChatInboxStore: Sendable {
                                attributes: [.posixPermissions: 0o700])
         if !fm.fileExists(atPath: target.path) { try fm.moveItem(at: payload, to: target) }
         result.saved = true
-        result.failure = nil
+        result.resetDownloadRetry()
         result.reference = nil
         result.hexKey = nil
         try write(result)

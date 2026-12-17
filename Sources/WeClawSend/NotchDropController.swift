@@ -710,20 +710,10 @@ private struct NotchDropCapsuleView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .frame(width: foldWidth, height: 40)
-        .glassChrome(in: foldShape, tint: atmosphereTint)
+        .matteChrome(in: foldShape, tint: atmosphereTint)
         .overlay {
             foldShape
                 .stroke(Brand.hairline, lineWidth: 0.8)
-        }
-        .overlay(alignment: .top) {
-            ZStack {
-                Rectangle()
-                    .fill(Color.white.opacity(0.16))
-                    .frame(height: 0.6)
-                Capsule(style: .continuous)
-                    .fill(atmosphereTint.opacity(0.48))
-                    .frame(width: 32, height: 1)
-            }
         }
         .shadow(color: atmosphereTint.opacity(0.055), radius: 4, y: 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

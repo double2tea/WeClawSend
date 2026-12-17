@@ -246,7 +246,7 @@ struct BasketReminderView: View {
                             .fixedSize()
                             .padding(.horizontal, 7)
                             .padding(.vertical, 4)
-                            .background(.regularMaterial, in: Capsule())
+                            .background(Brand.floatingSurface, in: Capsule())
                             .offset(y: -30)
                             .allowsHitTesting(false)
                     }

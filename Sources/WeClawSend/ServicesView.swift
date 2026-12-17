@@ -39,8 +39,7 @@ struct ServicesView: View {
     @State private var showsDefaultDelayPicker = false
     @State private var page: ServicesPage = .general
     @State private var hoveredPage: ServicesPage?
-    @State private var contentDirection: CGFloat = 1
-    @Namespace private var tabIndicatorNamespace
+    private static let qrContext = CIContext()
 
     init(model: AppModel) {
         self.model = model
@@ -81,12 +80,15 @@ struct ServicesView: View {
             }
         }
         .padding(4)
-        .glassChrome(in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
         .overlay {
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(Color.primary.opacity(0.075), lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Brand.hairline, lineWidth: 0.8)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 14)
         .padding(.vertical, 9)
     }
 
@@ -95,34 +97,21 @@ struct ServicesView: View {
         let isHovered = hoveredPage == option
         return Button {
             guard page != option else { return }
-            contentDirection = optionIndex(option) > optionIndex(page) ? 1 : -1
-            withAnimation(reduceMotion ? nil : Brand.Motion.page) {
-                page = option
-            }
+            page = option
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Image(systemName: option.systemImage)
-                    .symbolVariant(isSelected ? .fill : .none)
                     .font(.system(size: 10.5, weight: .semibold))
                 Text(option.title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
             }
             .foregroundStyle(isSelected ? Color.primary : Color.secondary)
             .frame(maxWidth: .infinity)
-            .frame(height: 31)
+            .frame(height: 30)
             .background {
                 tabPillBackground(isSelected: isSelected, isHovered: isHovered)
             }
-            .overlay(alignment: .bottom) {
-                if isSelected {
-                    Capsule(style: .continuous)
-                        .fill(Brand.accent)
-                        .frame(width: 18, height: 2)
-                        .offset(y: -2)
-                        .matchedGeometryEffect(id: "settingsTabUnderline", in: tabIndicatorNamespace)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -134,33 +123,25 @@ struct ServicesView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private func optionIndex(_ option: ServicesPage) -> Int {
-        ServicesPage.allCases.firstIndex(of: option) ?? 0
-    }
-
     @ViewBuilder
     private func tabPillBackground(isSelected: Bool, isHovered: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 8.5, style: .continuous)
         if isSelected {
             shape
-                .fill(.clear)
-                .glassChrome(in: shape, interactive: true)
-                .transition(.opacity)
+                .fill(Brand.tabPillFill)
+                .overlay {
+                    shape.stroke(Brand.tabPillBorder, lineWidth: 0.75)
+                }
         } else {
-            shape.fill(isHovered ? Color.primary.opacity(0.055) : .clear)
+            shape.fill(isHovered ? Color.primary.opacity(0.045) : .clear)
         }
     }
 
     @ViewBuilder
     private var settingsContent: some View {
-        ZStack {
+        Group {
             if page == .conversion {
                 BasketConversionSettingsView()
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .opacity.combined(with: .offset(x: contentDirection * 10))
-                    )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
@@ -177,24 +158,18 @@ struct ServicesView: View {
                             folderWatchSettingsSection
                         case .integrations:
                             localAPISection
+                            mcpIntegrationSection
                             updatesAndIntegrationsSection
                             feedbackSection
                         }
                     }
-                    .padding(.leading, 12)
-                    .padding(.trailing, 7)
+                    .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                 }
                 .background(CompactScrollViewConfigurator())
                 .id(page)
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .opacity.combined(with: .offset(x: contentDirection * 10))
-                )
             }
         }
-        .animation(reduceMotion ? nil : Brand.Motion.quick, value: page)
     }
 
     private var header: some View {
@@ -206,7 +181,7 @@ struct ServicesView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 24, height: 24)
-                    .glassChrome(in: Circle(), interactive: true)
+                    .matteChrome(in: Circle())
             }
             .buttonStyle(.plain)
             .help("返回发送")
@@ -215,8 +190,8 @@ struct ServicesView: View {
                 Text("设置")
                     .font(.system(size: 13, weight: .semibold))
                 Text(Brand.name)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             Button {
@@ -230,7 +205,7 @@ struct ServicesView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                     .frame(width: 24, height: 24)
-                    .glassChrome(in: Circle(), interactive: true)
+                    .matteChrome(in: Circle())
             }
             .buttonStyle(.plain)
             .help("刷新状态")
@@ -242,13 +217,13 @@ struct ServicesView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                     .frame(width: 24, height: 24)
-                    .glassChrome(in: Circle(), interactive: true)
+                    .matteChrome(in: Circle())
             }
             .buttonStyle(.plain)
             .help("退出")
             .accessibilityLabel("退出 WeClaw Send")
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .frame(height: 44)
     }
 
@@ -261,7 +236,7 @@ struct ServicesView: View {
                         Text("微信登录")
                             .font(.system(size: 12, weight: .semibold))
                         Text(weChatSubtitle)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -330,7 +305,7 @@ struct ServicesView: View {
                             )
 
                         Text(model.loginMessage)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
 
@@ -364,27 +339,45 @@ struct ServicesView: View {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
                         Text(model.loginMessage.isEmpty ? "正在生成二维码…" : model.loginMessage)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
                     .transition(.opacity)
                 } else if !model.weChatStatus.isOnline {
-                    Text(AppSettings.requiresIndependentWeChatLogin
-                         ? "旧版 OpenClaw 登录已停用，请重新扫码。自动投递已暂停，请核对账号后再开启。"
-                         : "登录后可从菜单栏拖放文件发送到微信。")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                    if AppSettings.requiresIndependentWeChatLogin {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Brand.warning)
+                                .padding(.top, 1)
+                            Text("旧版 OpenClaw 登录已停用，请重新扫码。自动投递已暂停，请核对账号后再开启。")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Brand.warning.opacity(0.1))
+                        )
                         .transition(.opacity)
+                    } else {
+                        Text("登录后可从菜单栏拖放文件发送到微信。")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .transition(.opacity)
+                    }
                 }
 
                 if model.weChatStatus.isOnline {
                     Divider().opacity(0.35)
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "arrow.clockwise.circle")
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(Brand.warning)
                         Text("微信限制发送时，App 会提示你给 ClawBot 发一条消息；收到后会自动重试。")
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -392,7 +385,6 @@ struct ServicesView: View {
                 }
             }
             .animation(reduceMotion ? nil : Brand.Motion.quick, value: model.loginStep)
-            .animation(reduceMotion ? nil : Brand.Motion.quick, value: model.loginQRCodeContent)
             .animation(reduceMotion ? nil : Brand.Motion.quick, value: model.isLoggingIn)
             .animation(reduceMotion ? nil : Brand.Motion.quick, value: model.weChatStatus.isOnline)
         }
@@ -403,7 +395,7 @@ struct ServicesView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("应用设置")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .padding(.bottom, 6)
 
                 settingRow(
@@ -419,17 +411,17 @@ struct ServicesView: View {
                 if model.launchAtLoginRequiresApproval {
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(Brand.warning)
                         Text("已被系统阻止，请在「登录项」中允许。")
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(Brand.warning)
                         Spacer(minLength: 4)
                         Button("打开") {
                             model.openLoginItemsSettings()
                         }
                         .buttonStyle(.link)
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                     }
                     .padding(.vertical, 4)
                 }
@@ -482,8 +474,8 @@ struct ServicesView: View {
                         Text("默认发送方式")
                             .font(.system(size: 11.5, weight: .medium))
                         Text(defaultSendBehaviorSubtitle)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -514,8 +506,8 @@ struct ServicesView: View {
                             Text("固定延时")
                                 .font(.system(size: 11.5, weight: .medium))
                             Text("仅影响主界面点击选择与文件篮")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.tertiary)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 8)
                         Menu {
@@ -552,8 +544,8 @@ struct ServicesView: View {
                         Text("单文件大小上限")
                             .font(.system(size: 11.5, weight: .medium))
                         Text("较大文件仍可能被微信服务拒绝")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 8)
                     Picker("单文件大小上限", selection: Binding(
@@ -636,56 +628,135 @@ struct ServicesView: View {
                 .opacity(model.shelfEnabled ? 1 : 0.55)
 
                 Divider().opacity(0.35).padding(.vertical, 6)
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Color.primary.opacity(0.05)))
+                    VStack(alignment: .leading, spacing: 1) {
                         Text("终端命令 weclaw")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 11.5, weight: .medium))
                         Text(model.isInstallingCLI ? "正在安装…" : model.cliInstallStatus.description)
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     Button(model.cliInstallStatus == .installed ? "重新检查" : "安装 / 重试") {
                         model.installCLI()
                     }
+                    .buttonStyle(.bordered)
                     .disabled(model.isInstallingCLI || model.cliInstallStatus == .unavailable)
-                    .controlSize(.small)
+                    .controlSize(.mini)
                 }
 
-                Divider().opacity(0.35).padding(.vertical, 6)
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("微信 MCP")
-                        .font(.system(size: 11, weight: .medium))
-                    Text(model.mcpInstallNotice ?? "选择一个本机客户端配置 WeClaw；其它 Agent 可复制配置。")
-                        .font(.system(size: 10))
+                Text("菜单栏发送不依赖此接口。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    private var mcpIntegrationSection: some View {
+        compactCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "cpu")
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
-                    let hostRows: [[WeClawMCPHost]] = [[.chatGPT, .claude], [.workBuddy, .antigravity]]
-                    ForEach(hostRows.indices, id: \.self) { row in
-                        HStack {
-                            ForEach(hostRows[row]) { host in
-                                Button(host.title) { model.installMCP(for: host) }
-                                    .disabled(model.isInstallingMCP)
-                                    .help("配置本机 \(host.title)")
-                            }
-                        }
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Color.primary.opacity(0.05)))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("微信 MCP")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("读取本机收件箱并默认入篮待确认")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
                     }
-                    Button("复制配置") { model.copyMCPConfig() }
-                        .help("复制 stdio JSON，不修改其它 Agent 的设置")
+                    Spacer(minLength: 6)
+                    Button {
+                        model.copyMCPConfig()
+                    } label: {
+                        Label("复制配置", systemImage: "doc.on.doc")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("复制 stdio JSON，供其它本机 Agent 手动添加")
                 }
-                .controlSize(.small)
+
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                    spacing: 6
+                ) {
+                    ForEach(WeClawMCPHost.allCases) { host in
+                        mcpHostButton(host)
+                    }
+                }
+
+                if let notice = model.mcpInstallNotice {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 1)
+                        Text(notice)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Brand.surfaceElevated)
+                    )
+                }
+
+                Divider().opacity(0.35).padding(.vertical, 2)
+
                 settingRow(
                     icon: "paperplane",
                     title: "允许 MCP 直接发送",
                     subtitle: "默认关闭；关闭时 MCP 只能入篮，不会把文件发到微信",
-                    isOn: Binding(get: { model.mcpAllowDirectSend }, set: model.setMCPAllowDirectSend)
+                    isOn: Binding(
+                        get: { model.mcpAllowDirectSend },
+                        set: { model.setMCPAllowDirectSend($0) }
+                    )
                 )
-
-                Text("菜单栏发送不依赖此接口。")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .padding(.top, 6)
             }
         }
+    }
+
+    private func mcpHostButton(_ host: WeClawMCPHost) -> some View {
+        Button {
+            model.installMCP(for: host)
+        } label: {
+            HStack(spacing: 6) {
+                Text(host.title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(host == .chatGPT ? "本地插件" : "写入")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Brand.surfaceElevated)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Brand.hairline, lineWidth: 0.8)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isInstallingMCP)
+        .help(host == .chatGPT ? "准备 ChatGPT 桌面本地插件" : "配置本机 \(host.title)")
     }
 
     private var folderWatchSettingsSection: some View {
@@ -726,225 +797,241 @@ struct ServicesView: View {
     }
 
     private var shelfSettingsSection: some View {
-        compactCard {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("文件篮")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.tertiary)
-                    .padding(.bottom, 6)
+        VStack(alignment: .leading, spacing: 8) {
+            compactCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("文件篮与刘海投递")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 6)
 
-                settingRow(
-                    icon: "tray.full",
-                    title: "启用文件篮",
-                    subtitle: "用多个悬浮篮收集文件，再批量发送或拖出",
-                    isOn: Binding(
-                        get: { model.shelfEnabled },
-                        set: { model.setShelfEnabled($0) }
+                    settingRow(
+                        icon: "tray.full",
+                        title: "启用文件篮",
+                        subtitle: "用多个悬浮篮收集文件，再批量发送或拖出",
+                        isOn: Binding(
+                            get: { model.shelfEnabled },
+                            set: { model.setShelfEnabled($0) }
+                        )
                     )
-                )
-
-                Divider().opacity(0.35).padding(.vertical, 6)
-
-                settingRow(
-                    icon: "macbook",
-                    title: "刘海投递区",
-                    subtitle: "文件进入内置屏幕黑色刘海区域时展开",
-                    isOn: Binding(
-                        get: { model.notchDropZoneEnabled },
-                        set: { model.setNotchDropZoneEnabled($0) }
-                    )
-                )
-
-                if model.notchDropZoneEnabled {
-                    HStack(spacing: 8) {
-                        Image(systemName: "cursorarrow.motionlines")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(Circle().fill(Color.primary.opacity(0.05)))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("投递动作")
-                                .font(.system(size: 11.5, weight: .medium))
-                            Text(model.notchDropBehavior == .choose ? "在刘海内左右选择" : "进入刘海后松手即执行")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.tertiary)
-                        }
-                        Spacer(minLength: 8)
-                        Picker("投递动作", selection: Binding(
-                            get: { model.notchDropBehavior },
-                            set: { model.setNotchDropBehavior($0) }
-                        )) {
-                            ForEach(NotchDropBehavior.allCases) { behavior in
-                                Text(behavior.title)
-                                    .tag(behavior)
-                                    .disabled(behavior == .fileBasket && !model.shelfEnabled)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .controlSize(.small)
-                        .frame(width: 112)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 6)
-                }
-
-                shelfSettingsGroupLabel("Finder 右键与快捷键")
-
-                finderShortcutRow(
-                    icon: "paperplane",
-                    title: "立即发送所选文件",
-                    subtitle: "Finder 右键「服务」或使用全局快捷键",
-                    shortcut: model.finderSendShortcut,
-                    defaultShortcut: .finderSendDefault,
-                    isEnabled: Binding(
-                        get: { model.finderSendShortcutEnabled },
-                        set: { model.setFinderSendShortcutEnabled($0) }
-                    ),
-                    isAvailable: true,
-                    onChange: model.setFinderSendShortcut
-                )
-
-                Divider().opacity(0.35).padding(.vertical, 6)
-
-                finderShortcutRow(
-                    icon: "tray.and.arrow.down",
-                    title: "放入最近文件篮",
-                    subtitle: model.shelfEnabled
-                        ? "Finder 右键「服务」或使用全局快捷键"
-                        : "启用文件篮后可使用",
-                    shortcut: model.finderBasketShortcut,
-                    defaultShortcut: .finderBasketDefault,
-                    isEnabled: Binding(
-                        get: { model.finderBasketShortcutEnabled },
-                        set: { model.setFinderBasketShortcutEnabled($0) }
-                    ),
-                    isAvailable: model.shelfEnabled,
-                    onChange: model.setFinderBasketShortcut
-                )
-
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("快捷键支持两个键组合：⌘、⌥ 或 ⌃ 加一个按键。点击“请求权限”可触发 macOS 授权；右键服务不需要该权限。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 6)
-                    Button("请求权限") {
-                        model.requestFinderAutomationPermission()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
-                    Button("系统设置…") {
-                        guard let url = URL(
-                            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
-                        ) else { return }
-                        openURL(url)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
-                .padding(.top, 8)
-
-                if model.shelfEnabled {
-                    shelfSettingsGroupLabel("唤出方式")
-
-                    shelfShortcutSettingRow
 
                     Divider().opacity(0.35).padding(.vertical, 6)
 
                     settingRow(
-                        icon: "arrow.left.and.right",
-                        title: "拖拽摇晃新建",
-                        subtitle: "拖着文件左右摇晃，在鼠标附近新建文件篮",
+                        icon: "macbook",
+                        title: "刘海投递区",
+                        subtitle: "文件进入内置屏幕黑色刘海区域时展开",
                         isOn: Binding(
-                            get: { model.shelfShakeToOpenEnabled },
-                            set: { model.setShelfShakeToOpenEnabled($0) }
+                            get: { model.notchDropZoneEnabled },
+                            set: { model.setNotchDropZoneEnabled($0) }
                         )
                     )
 
-                    if model.shelfShakeToOpenEnabled {
+                    if model.notchDropZoneEnabled {
                         HStack(spacing: 8) {
-                            Image(systemName: "dial.medium")
+                            Image(systemName: "cursorarrow.motionlines")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 22, height: 22)
                                 .background(Circle().fill(Color.primary.opacity(0.05)))
                             VStack(alignment: .leading, spacing: 1) {
-                                Text("灵敏度")
+                                Text("投递动作")
                                     .font(.system(size: 11.5, weight: .medium))
-                                Text("越高越容易触发")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.tertiary)
+                                Text(model.notchDropBehavior == .choose ? "在刘海内左右选择" : "进入刘海后松手即执行")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 8)
-                            Picker("摇晃灵敏度", selection: Binding(
-                                get: { model.shelfShakeSensitivity },
-                                set: { model.setShelfShakeSensitivity($0) }
+                            Picker("投递动作", selection: Binding(
+                                get: { model.notchDropBehavior },
+                                set: { model.setNotchDropBehavior($0) }
                             )) {
-                                ForEach(ShelfShakeSensitivity.allCases) { sensitivity in
-                                    Text(sensitivity.title).tag(sensitivity)
+                                ForEach(NotchDropBehavior.allCases) { behavior in
+                                    Text(behavior.title)
+                                        .tag(behavior)
+                                        .disabled(behavior == .fileBasket && !model.shelfEnabled)
                                 }
                             }
                             .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .frame(width: 100)
+                            .pickerStyle(.menu)
+                            .controlSize(.small)
+                            .frame(width: 112)
                         }
+                        .frame(maxWidth: .infinity)
                         .padding(.top, 6)
                     }
+                }
+            }
 
-                    shelfSettingsGroupLabel("文件篮与窗口")
+            compactCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Finder 右键与快捷键")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 6)
 
-                    settingRow(
-                        icon: "pin",
-                        title: "新文件篮默认置顶",
-                        subtitle: "之后可在每个文件篮中独立切换",
-                        isOn: Binding(
-                            get: { model.shelfAlwaysOnTop },
-                            set: { model.setShelfAlwaysOnTop($0) }
-                        )
-                    )
-
-                    Divider().opacity(0.35).padding(.vertical, 6)
-
-                    settingRow(
-                        icon: "tray",
-                        title: "关闭窗口后保留",
-                        subtitle: "关闭后隐藏非空篮；空篮仍会删除",
-                        isOn: Binding(
-                            get: { model.shelfKeepItemsOnClose },
-                            set: { model.setShelfKeepItemsOnClose($0) }
-                        )
-                    )
-
-                    Divider().opacity(0.35).padding(.vertical, 6)
-
-                    settingRow(
-                        icon: "arrow.clockwise",
-                        title: "重启后恢复文件篮",
-                        subtitle: "保存内容、名称、外观、位置与窗口状态",
-                        isOn: Binding(
-                            get: { model.shelfRestoreOnLaunch },
-                            set: { model.setShelfRestoreOnLaunch($0) }
-                        )
-                    )
-
-                    Divider().opacity(0.35).padding(.vertical, 6)
-
-                    settingRow(
+                    finderShortcutRow(
                         icon: "paperplane",
-                        title: "立即发送后清空",
-                        subtitle: "仅立即发送进入上传队列后清空；延时计划保留文件篮",
-                        isOn: Binding(
-                            get: { model.shelfClearAfterSend },
-                            set: { model.setShelfClearAfterSend($0) }
-                        )
+                        title: "立即发送所选文件",
+                        subtitle: "Finder 右键「服务」或使用全局快捷键",
+                        shortcut: model.finderSendShortcut,
+                        defaultShortcut: .finderSendDefault,
+                        isEnabled: Binding(
+                            get: { model.finderSendShortcutEnabled },
+                            set: { model.setFinderSendShortcutEnabled($0) }
+                        ),
+                        isAvailable: true,
+                        onChange: model.setFinderSendShortcut
                     )
 
-                    Text("菜单栏图标仍立即发送，不会进入文件篮。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 8)
+                    Divider().opacity(0.35).padding(.vertical, 6)
+
+                    finderShortcutRow(
+                        icon: "tray.and.arrow.down",
+                        title: "放入最近文件篮",
+                        subtitle: model.shelfEnabled
+                            ? "Finder 右键「服务」或使用全局快捷键"
+                            : "启用文件篮后可使用",
+                        shortcut: model.finderBasketShortcut,
+                        defaultShortcut: .finderBasketDefault,
+                        isEnabled: Binding(
+                            get: { model.finderBasketShortcutEnabled },
+                            set: { model.setFinderBasketShortcutEnabled($0) }
+                        ),
+                        isAvailable: model.shelfEnabled,
+                        onChange: model.setFinderBasketShortcut
+                    )
+
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("快捷键支持 ⌘ / ⌥ / ⌃ 加一个按键；右键服务无需授权。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Button("请求权限") {
+                            model.requestFinderAutomationPermission()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                        Button("系统设置…") {
+                            guard let url = URL(
+                                string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
+                            ) else { return }
+                            openURL(url)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    .padding(.top, 8)
+                }
+            }
+
+            if model.shelfEnabled {
+                compactCard {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("唤出与窗口行为")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.bottom, 6)
+
+                        shelfShortcutSettingRow
+
+                        Divider().opacity(0.35).padding(.vertical, 6)
+
+                        settingRow(
+                            icon: "arrow.left.and.right",
+                            title: "拖拽摇晃新建",
+                            subtitle: "拖着文件左右摇晃，在鼠标附近新建文件篮",
+                            isOn: Binding(
+                                get: { model.shelfShakeToOpenEnabled },
+                                set: { model.setShelfShakeToOpenEnabled($0) }
+                            )
+                        )
+
+                        if model.shelfShakeToOpenEnabled {
+                            HStack(spacing: 8) {
+                                Image(systemName: "dial.medium")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 22, height: 22)
+                                    .background(Circle().fill(Color.primary.opacity(0.05)))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("灵敏度")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                    Text("越高越容易触发")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                Picker("摇晃灵敏度", selection: Binding(
+                                    get: { model.shelfShakeSensitivity },
+                                    set: { model.setShelfShakeSensitivity($0) }
+                                )) {
+                                    ForEach(ShelfShakeSensitivity.allCases) { sensitivity in
+                                        Text(sensitivity.title).tag(sensitivity)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .frame(width: 100)
+                            }
+                            .padding(.top, 6)
+                        }
+
+                        Divider().opacity(0.35).padding(.vertical, 6)
+
+                        settingRow(
+                            icon: "pin",
+                            title: "新文件篮默认置顶",
+                            subtitle: "之后可在每个文件篮中独立切换",
+                            isOn: Binding(
+                                get: { model.shelfAlwaysOnTop },
+                                set: { model.setShelfAlwaysOnTop($0) }
+                            )
+                        )
+
+                        Divider().opacity(0.35).padding(.vertical, 6)
+
+                        settingRow(
+                            icon: "tray",
+                            title: "关闭窗口后保留",
+                            subtitle: "关闭后隐藏非空篮；空篮仍会删除",
+                            isOn: Binding(
+                                get: { model.shelfKeepItemsOnClose },
+                                set: { model.setShelfKeepItemsOnClose($0) }
+                            )
+                        )
+
+                        Divider().opacity(0.35).padding(.vertical, 6)
+
+                        settingRow(
+                            icon: "arrow.clockwise",
+                            title: "重启后恢复文件篮",
+                            subtitle: "保存内容、名称、外观、位置与窗口状态",
+                            isOn: Binding(
+                                get: { model.shelfRestoreOnLaunch },
+                                set: { model.setShelfRestoreOnLaunch($0) }
+                            )
+                        )
+
+                        Divider().opacity(0.35).padding(.vertical, 6)
+
+                        settingRow(
+                            icon: "paperplane",
+                            title: "立即发送后清空",
+                            subtitle: "仅立即发送进入上传队列后清空；延时计划保留文件篮",
+                            isOn: Binding(
+                                get: { model.shelfClearAfterSend },
+                                set: { model.setShelfClearAfterSend($0) }
+                            )
+                        )
+
+                        Text("菜单栏图标仍立即发送，不会进入文件篮。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 8)
+                    }
                 }
             }
         }
@@ -961,8 +1048,8 @@ struct ServicesView: View {
                 Text("全局快捷键")
                     .font(.system(size: 11.5, weight: .medium))
                 Text("显示或隐藏最近使用的文件篮")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
             Spacer(minLength: 6)
             ShelfShortcutRecorder(
@@ -1006,8 +1093,8 @@ struct ServicesView: View {
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
                 Text(subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             ShelfShortcutRecorder(
@@ -1031,20 +1118,12 @@ struct ServicesView: View {
         .disabled(!isAvailable)
     }
 
-    private func shelfSettingsGroupLabel(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.tertiary)
-            .padding(.top, 12)
-            .padding(.bottom, 6)
-    }
-
     private var updatesAndIntegrationsSection: some View {
         compactCard {
             VStack(alignment: .leading, spacing: 0) {
                 Text("更新与编辑器集成")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .padding(.bottom, 6)
 
                 integrationActionRow(
@@ -1088,7 +1167,7 @@ struct ServicesView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("帮助与反馈")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .padding(.bottom, 6)
 
                 integrationActionRow(
@@ -1125,12 +1204,12 @@ struct ServicesView: View {
                     .help("版本 \(model.appVersion)")
                     .accessibilityLabel("版本 \(model.appVersion)")
             }
-            .font(.system(size: 10))
-            .foregroundStyle(.tertiary)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
             Spacer()
             SocialLinksView(appVersion: model.appVersion)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .frame(height: 38)
     }
 
@@ -1150,8 +1229,8 @@ struct ServicesView: View {
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
                 Text(subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             Toggle("", isOn: isOn)
@@ -1185,8 +1264,8 @@ struct ServicesView: View {
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
                 Text(subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
@@ -1215,8 +1294,8 @@ struct ServicesView: View {
                 Text("Premiere Pro 插件")
                     .font(.system(size: 11.5, weight: .medium))
                 Text(model.premierePluginSubtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
@@ -1257,8 +1336,8 @@ struct ServicesView: View {
                 Text("DaVinci Resolve 脚本")
                     .font(.system(size: 11.5, weight: .medium))
                 Text(model.daVinciScriptsSubtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
@@ -1309,14 +1388,14 @@ struct ServicesView: View {
 
     private func compactCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
-            .padding(10)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous)
                     .fill(Brand.surface)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous)
                     .stroke(Brand.hairline, lineWidth: 1)
             }
     }
@@ -1403,10 +1482,9 @@ struct ServicesView: View {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(content.utf8)
         filter.correctionLevel = "M"
-        let context = CIContext()
         guard let output = filter.outputImage else { return nil }
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
-        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else {
+        guard let cgImage = Self.qrContext.createCGImage(scaled, from: scaled.extent) else {
             return nil
         }
         return NSImage(cgImage: cgImage, size: NSSize(width: scaled.extent.width, height: scaled.extent.height))

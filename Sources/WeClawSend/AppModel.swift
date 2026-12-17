@@ -112,6 +112,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var inboxEnabled = UserDefaults.standard.bool(forKey: AppSettings.weChatInboxEnabledKey)
     @Published private(set) var inboxItems: [WeChatInboxItem] = []
     @Published private(set) var inboxConnectionNotice: String?
+    @Published private(set) var inboxDownloadingID: String?
     @Published var showsInbox = false
     private var inboxPollTask: Task<Void, Never>?
     private var inboxDownloadTask: Task<Void, Never>?
@@ -1285,6 +1286,7 @@ final class AppModel: ObservableObject {
         let previousDownload = inboxDownloadTask
         inboxItems = weChatInbox.items()
         inboxConnectionNotice = nil
+        inboxDownloadingID = nil
         guard inboxEnabled else { return }
         inboxPollTask = Task { [weak self, service = runtime.weChat] in
             await previousPoll?.value
@@ -1311,21 +1313,25 @@ final class AppModel: ObservableObject {
                 guard !Task.isCancelled else { return }
                 if self?.inboxItems != entries { self?.inboxItems = entries }
                 let account = await service.accountID()
+                let now = Date()
                 guard let item = entries.reversed().first(where: {
-                    $0.account == account && !$0.saved && $0.failure == nil && $0.reference != nil
+                    $0.isReadyToDownload(for: account, now: now)
                 }) else {
                     try? await Task.sleep(for: .seconds(1))
                     continue
                 }
+                self?.inboxDownloadingID = item.id
                 do {
                     _ = try await store.download(item)
                 } catch {
                     guard !Task.isCancelled else { return }
                     var failed = item
-                    failed.failure = (error as? InboxFailure)?.localizedDescription ?? "无法保存附件，请重试"
+                    failed.recordDownloadFailure(error)
                     do { try store.write(failed) }
                     catch { try? await Task.sleep(for: .seconds(5)) }
                 }
+                guard !Task.isCancelled else { return }
+                self?.inboxDownloadingID = nil
             }
         }
     }
@@ -1334,7 +1340,7 @@ final class AppModel: ObservableObject {
         guard inboxEnabled, let fresh = weChatInbox.items().first(where: { $0.id == item.id }),
               !fresh.saved, fresh.failure != nil, fresh.reference != nil else { return }
         var pending = fresh
-        pending.failure = nil
+        pending.resetDownloadRetry()
         do {
             try weChatInbox.write(pending)
             inboxItems = weChatInbox.items()

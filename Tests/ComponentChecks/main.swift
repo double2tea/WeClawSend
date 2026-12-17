@@ -2172,6 +2172,33 @@ precondition(inboxEntries.contains { $0.kind == 3 && $0.name.hasSuffix(".silk") 
 precondition(inboxEntries.contains { $0.name == "missing.pdf" && $0.failure != nil })
 precondition(inboxEntries.allSatisfy { !$0.saved })
 precondition(WeChatInboxStore.safeName("../../.hidden", fallback: "safe.bin") == "safe.bin")
+// Transient failures survive relaunch and do not stall a different queued item.
+let retryNow = Date(timeIntervalSince1970: 1_800_000_000)
+var inboxRetry = inboxSameName[0]
+precondition(inboxRetry.retryCount == nil && inboxRetry.retryAfter == nil)
+precondition(inboxRetry.isReadyToDownload(for: "bot", now: retryNow))
+precondition(!inboxRetry.isReadyToDownload(for: "another-bot", now: retryNow))
+inboxRetry.recordDownloadFailure(URLError(.notConnectedToInternet), now: retryNow)
+precondition(inboxRetry.failure == nil && inboxRetry.retryCount == 1)
+try inboxCheck.write(inboxRetry)
+let inboxReloaded = inboxCheck.items().first { $0.id == inboxRetry.id }!
+precondition(inboxReloaded == inboxRetry)
+precondition(!inboxReloaded.isReadyToDownload(for: "bot", now: retryNow.addingTimeInterval(4)))
+precondition(inboxReloaded.isReadyToDownload(for: "bot", now: retryNow.addingTimeInterval(5)))
+precondition(inboxSameName[1].isReadyToDownload(for: "bot", now: retryNow))
+for (attempt, delay) in [(2, 20.0), (3, 60.0)] {
+    inboxRetry.recordDownloadFailure(InboxFailure.download(429), now: retryNow)
+    precondition(inboxRetry.retryCount == attempt && inboxRetry.retryAfter == retryNow.addingTimeInterval(delay))
+}
+inboxRetry.recordDownloadFailure(URLError(.timedOut), now: retryNow)
+precondition(inboxRetry.failure != nil && inboxRetry.retryAfter == nil)
+inboxRetry.resetDownloadRetry()
+precondition(inboxRetry.isReadyToDownload(for: "bot", now: retryNow))
+inboxRetry.recordDownloadFailure(InboxFailure.integrity, now: retryNow)
+precondition(inboxRetry.failure != nil && inboxRetry.retryAfter == nil)
+inboxRetry.resetDownloadRetry()
+inboxRetry.recordDownloadFailure(InboxFailure.download(403), now: retryNow)
+precondition(inboxRetry.failure != nil && inboxRetry.retryAfter == nil)
 let inboxBadHost = InboundAttachment.Reference(
     fullURL: "https://cdn.weixin.qq.com.example.org/file", query: "unused", key: nil
 )
