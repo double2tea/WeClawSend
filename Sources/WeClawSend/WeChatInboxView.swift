@@ -5,6 +5,7 @@ struct WeChatInboxView: View {
     @State private var query = ""
     @State private var filter: Filter = .all
     @State private var category: InboxDisplayCategory?
+    @FocusState private var searchFocused: Bool
 
     private enum Filter: String, CaseIterable {
         case all = "全部", saved = "已保存", pending = "待处理", failed = "失败"
@@ -57,10 +58,8 @@ struct WeChatInboxView: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .matteChrome(in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(InboxActionStyle(role: .quiet, iconOnly: true))
             .help("返回发送")
             .accessibilityLabel("返回")
 
@@ -121,8 +120,8 @@ struct WeChatInboxView: View {
                             model.beginWeChatLogin()
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(Brand.action)
-                        .controlSize(.mini)
+                        .tint(Brand.controlAccent)
+                        .controlSize(.small)
                     }
                 }
             }
@@ -141,6 +140,7 @@ struct WeChatInboxView: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 11.5))
                         .accessibilityLabel("搜索文件名")
+                        .focused($searchFocused)
                     if !query.isEmpty {
                         Button { query = "" } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -151,8 +151,14 @@ struct WeChatInboxView: View {
                 }
                 .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity)
-                .frame(height: 26)
-                .background(Brand.surface, in: RoundedRectangle(cornerRadius: 6))
+                .frame(height: 30)
+                .background(Brand.surface, in: RoundedRectangle(cornerRadius: 8))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(searchFocused ? Brand.controlAccent : Brand.hairline,
+                                      lineWidth: searchFocused ? 1.25 : 0.7)
+                        .allowsHitTesting(false)
+                }
 
                 Picker("按类型筛选", selection: $category) {
                     Text("全部类型").tag(Optional<InboxDisplayCategory>.none)
@@ -192,13 +198,14 @@ struct WeChatInboxView: View {
             VStack(spacing: 10) {
                 emptyState("没有符合条件的附件", subtitle: "可以调整关键词、类型或状态。", icon: "magnifyingglass")
                     .frame(maxHeight: 100)
-                Button("清除筛选") {
+                Button {
                     query = ""
                     category = nil
                     filter = .all
+                } label: {
+                    Label("清除筛选", systemImage: "line.3.horizontal.decrease")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(InboxActionStyle(role: .tonal))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -244,7 +251,7 @@ struct WeChatInboxView: View {
     }
 
     private func inboxRow(_ item: WeChatInboxItem) -> some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 10) {
             Image(systemName: InboxDisplayCategory(item).symbol)
                 .accessibilityHidden(true)
                 .font(.system(size: 11.5, weight: .medium))
@@ -281,23 +288,36 @@ struct WeChatInboxView: View {
             Spacer(minLength: 6)
 
             if item.saved {
-                HStack(spacing: 5) {
-                    Button("定位") { model.revealInboxItem(item) }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .help("在 Finder 中显示附件")
-                        .accessibilityLabel("在 Finder 中显示")
+                HStack(spacing: 3) {
+                    Button {
+                        model.revealInboxItem(item)
+                    } label: {
+                        Label("定位", systemImage: "folder")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(InboxActionStyle(role: .quiet, iconOnly: true))
+                    .help("在 Finder 中显示附件")
+                    .accessibilityLabel("在 Finder 中显示")
+
                     if model.shelfEnabled {
-                        Button("入篮") { model.addInboxItemToBasket(item) }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                        Button {
+                            model.addInboxItemToBasket(item)
+                        } label: {
+                            Label("入篮", systemImage: "tray.and.arrow.down")
+                        }
+                        .buttonStyle(InboxActionStyle(role: .tonal))
+                        .help("放入文件篮，不发送")
+                        .accessibilityLabel("放入文件篮")
                     }
                 }
             } else if item.failure != nil, item.reference != nil {
-                Button("重试") { model.retryInboxItem(item) }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .disabled(!model.inboxEnabled)
+                Button {
+                    model.retryInboxItem(item)
+                } label: {
+                    Label("重试", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(InboxActionStyle(role: .warning))
+                .disabled(!model.inboxEnabled)
             } else if model.inboxDownloadingID == item.id {
                 ProgressView()
                     .controlSize(.mini)
@@ -368,5 +388,62 @@ struct WeChatInboxView: View {
             parts.append("排队中")
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+
+// Matches the toolbar's opaque chrome while preserving native Button keyboard and AX behavior.
+private struct InboxActionStyle: ButtonStyle {
+    enum Role { case quiet, tonal, warning }
+
+    let role: Role
+    var iconOnly = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Chrome(configuration: configuration, role: role, iconOnly: iconOnly)
+    }
+
+    private struct Chrome: View {
+        let configuration: Configuration
+        let role: Role
+        let iconOnly: Bool
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovered = false
+
+        private var tone: Color {
+            switch role {
+            case .quiet: .primary
+            case .tonal: Brand.controlAccent
+            case .warning: Brand.warning
+            }
+        }
+
+        private var fillOpacity: Double {
+            if !enabled { return 0.065 }
+            if configuration.isPressed { return 0.24 }
+            if hovered { return 0.17 }
+            return role == .quiet ? 0.04 : 0.12
+        }
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 8)
+            configuration.label
+                .font(.system(size: 11, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(role == .warning ? Brand.warning : Color.primary)
+                .padding(.horizontal, iconOnly ? 0 : 8)
+                .frame(minWidth: 28, minHeight: 28)
+                .background(tone.opacity(fillOpacity), in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        role == .quiet ? Brand.hairline : tone.opacity(hovered ? 0.50 : 0.30),
+                        lineWidth: 0.8
+                    )
+                    .allowsHitTesting(false)
+                }
+                .contentShape(shape)
+                .opacity(enabled ? 1 : 0.48)
+                .onHover { hovered = $0 }
+        }
     }
 }
