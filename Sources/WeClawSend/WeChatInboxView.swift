@@ -303,6 +303,16 @@ struct WeChatInboxView: View {
 
     private func savedActions(_ item: WeChatInboxItem) -> some View {
         HStack(spacing: 6) {
+            Button {
+                previewURL = model.inboxFileForAction(item)
+                if previewURL == nil { checkGeneration += 1 }
+            } label: {
+                Image(systemName: "eye")
+            }
+            .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+            .help("快速查看")
+            .accessibilityLabel("快速查看附件")
+
             if model.shelfEnabled {
                 Button {
                     model.addInboxItemToBasket(item)
@@ -316,12 +326,6 @@ struct WeChatInboxView: View {
             }
 
             Menu {
-                Button {
-                    previewURL = model.inboxFileForAction(item)
-                    if previewURL == nil { checkGeneration += 1 }
-                } label: {
-                    Label("快速查看", systemImage: "eye")
-                }
                 Button {
                     model.revealInboxItem(item)
                     checkGeneration += 1
