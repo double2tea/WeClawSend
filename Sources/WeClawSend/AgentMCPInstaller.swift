@@ -72,18 +72,22 @@ enum AgentMCPInstaller {
         let command = app.appending(path: "Contents/MacOS/weclaw").path
         guard FileManager.default.isExecutableFile(atPath: command) else { return "当前 App 缺少 weclaw 命令" }
         let home = home.resolvingSymlinksInPath().standardizedFileURL
+        let added: Bool
         if host == .chatGPT {
             guard let tool = codexCLI ?? findCodexCLI(home: home) else {
                 return "没找到 Codex CLI。可在 ChatGPT 桌面版「设置 → MCP 服务器」选 STDIO，或复制安装提示词。"
             }
-            try installChatGPTMCP(home: home, command: command, cli: tool)
+            added = try installChatGPTMCP(home: home, command: command, cli: tool)
         } else if let relativePath = host.configPath {
-            try mergeServer(home.appending(path: relativePath), command: command, host: host)
+            added = try mergeServer(home.appending(path: relativePath), command: command, host: host)
+        } else {
+            throw AgentInstallError.invalidConfig
         }
-        return host.successText
+        return added ? host.successText : "\(host.title) 已安装 WeClaw MCP，配置未修改。"
     }
 
-    private static func mergeServer(_ file: URL, command: String, host: WeClawMCPHost) throws {
+    /// Returns false for an existing compatible entry. No writes or backups are made on that path.
+    private static func mergeServer(_ file: URL, command: String, host: WeClawMCPHost) throws -> Bool {
         let original = try read(file)
         var config = try object(original)
         guard config["mcpServers"] == nil || config["mcpServers"] is [String: Any] else {
@@ -93,12 +97,20 @@ enum AgentMCPInstaller {
         var server: [String: Any] = ["command": command, "args": ["mcp"]]
         if host == .workBuddy { server["type"] = "stdio" }
         if let value = servers["weclaw"] {
-            guard same(value, server) else { throw AgentInstallError.conflict }
-            return
+            guard let entry = value as? [String: Any],
+                  entry["command"] as? String == command,
+                  entry["args"] as? [String] == ["mcp"],
+                  entry["url"] == nil,
+                  entry["type"] == nil || entry["type"] as? String == "stdio"
+            else { throw AgentInstallError.conflict }
+            guard entry["disabled"] as? Bool != true, entry["enabled"] as? Bool != false
+            else { throw AgentInstallError.disabled }
+            return false
         }
         servers["weclaw"] = server
         config["mcpServers"] = servers
         try write(try encode(config), to: file, original: original)
+        return true
     }
 
     private static func findCodexCLI(home: URL) -> URL? {
@@ -114,7 +126,7 @@ enum AgentMCPInstaller {
     }
 
     /// Let the official CLI edit a scratch copy of TOML; apply it only if the original is unchanged.
-    private static func installChatGPTMCP(home: URL, command: String, cli: URL) throws {
+    private static func installChatGPTMCP(home: URL, command: String, cli: URL) throws -> Bool {
         let fm = FileManager.default
         let file = home.appending(path: ".codex/config.toml")
         let original = try read(file)
@@ -142,13 +154,14 @@ enum AgentMCPInstaller {
         if !existing.isEmpty {
             guard existing.count == 1, isOurServer(existing[0]) else { throw AgentInstallError.conflict }
             guard existing[0]["enabled"] as? Bool != false else { throw AgentInstallError.disabled }
-            return
+            return false
         }
         _ = try runCodex(cli, in: work, arguments: ["mcp", "add", "weclaw", "--", command, "mcp"])
         let added = try servers().first { $0["name"] as? String == "weclaw" }
         guard let added, isOurServer(added), added["enabled"] as? Bool != false,
               let updated = try read(scratch) else { throw AgentInstallError.cliFailed }
         try write(updated, to: file, original: original)
+        return true
     }
 
     private static func runCodex(_ cli: URL, in directory: URL, arguments: [String]) throws -> Data {
@@ -190,11 +203,6 @@ enum AgentMCPInstaller {
             throw AgentInstallError.invalidConfig
         }
         return value
-    }
-
-    private static func same(_ existing: Any, _ proposed: [String: Any]) -> Bool {
-        guard let value = existing as? [String: Any] else { return false }
-        return (try? encode(value)) == (try? encode(proposed))
     }
 
     private static func read(_ file: URL) throws -> Data? {
@@ -242,7 +250,7 @@ enum AgentInstallError: LocalizedError {
         case .symlink: "配置路径使用符号链接；未修改，请在客户端手动添加。"
         case .changed: "配置在写入期间发生变化；未覆盖，请重试。"
         case .cliFailed: "未能用 Codex CLI 注册，现有配置未修改。请从桌面版 MCP 设置添加，或复制安装提示词。"
-        case .disabled: "已有 WeClaw MCP，但它处于关闭状态。请在桌面版 MCP 设置启用。"
+        case .disabled: "WeClaw MCP 已安装但未启用；配置未修改，请在客户端的 MCP 设置启用。"
 
         }
     }

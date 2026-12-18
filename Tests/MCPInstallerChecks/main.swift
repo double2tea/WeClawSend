@@ -36,7 +36,10 @@ struct MCPInstallerChecks {
             precondition(servers["weclaw"]?["command"] as? String == cli.path)
             precondition(servers["weclaw"]?["args"] as? [String] == ["mcp"])
             if host == .workBuddy { precondition(servers["weclaw"]?["type"] as? String == "stdio") }
-            _ = try AgentMCPInstaller.install(host, home: home, app: app)
+            let already = try AgentMCPInstaller.install(host, home: home, app: app)
+            precondition(already.contains("已安装") && already.contains("未修改"))
+            let unchanged = try Data(contentsOf: settings)
+            precondition(unchanged == merged)
             let backups = try fm.contentsOfDirectory(atPath: parent.path).filter {
                 $0.hasPrefix(settings.lastPathComponent + ".weclaw-backup-")
             }
@@ -46,6 +49,26 @@ struct MCPInstallerChecks {
             precondition(backupBytes == original)
             let mode = (try fm.attributesOfItem(atPath: backup.path))[.posixPermissions] as? Int
             precondition(mode == 0o600)
+            var customised = json
+            var customServers = servers
+            customServers["weclaw"]?["env"] = ["CUSTOM": "KEEP"]
+            customised["mcpServers"] = customServers
+            let customData = try JSONSerialization.data(withJSONObject: customised)
+            try customData.write(to: settings)
+            let customNotice = try AgentMCPInstaller.install(host, home: home, app: app)
+            precondition(customNotice.contains("已安装"))
+            let keptCustom = try Data(contentsOf: settings)
+            precondition(keptCustom == customData)
+            customServers["weclaw"]?["disabled"] = true
+            customised["mcpServers"] = customServers
+            let disabledData = try JSONSerialization.data(withJSONObject: customised)
+            try disabledData.write(to: settings)
+            do {
+                _ = try AgentMCPInstaller.install(host, home: home, app: app)
+                preconditionFailure("enabled a server without asking")
+            } catch AgentInstallError.disabled {}
+            let keptDisabled = try Data(contentsOf: settings)
+            precondition(keptDisabled == disabledData)
             let collision = Data(#"{"mcpServers":{"weclaw":{"command":"do-not-touch"}}}"#.utf8)
             try collision.write(to: settings)
             do { _ = try AgentMCPInstaller.install(host, home: home, app: app); preconditionFailure("overwrote config") }
@@ -69,7 +92,10 @@ struct MCPInstallerChecks {
             let merged = try String(contentsOf: config, encoding: .utf8)
             precondition(merged.contains("# keep this comment") && merged.contains("[mcp_servers.other]"))
             precondition(merged.contains("[mcp_servers.weclaw]") && merged.contains(cli.path))
-            _ = try AgentMCPInstaller.install(.chatGPT, home: home, app: app, codexCLI: bundled)
+            let already = try AgentMCPInstaller.install(.chatGPT, home: home, app: app, codexCLI: bundled)
+            precondition(already.contains("已安装") && already.contains("未修改"))
+            let retainedTOML = try String(contentsOf: config, encoding: .utf8)
+            precondition(retainedTOML == merged)
             let backups = try fm.contentsOfDirectory(atPath: config.deletingLastPathComponent().path)
                 .filter { $0.hasPrefix("config.toml.weclaw-backup-") }
             precondition(backups.count == 1)
