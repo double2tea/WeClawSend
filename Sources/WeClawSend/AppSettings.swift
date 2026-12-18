@@ -164,6 +164,7 @@ enum AppSettings {
     }
 
     static let mcpReviewBasketIDKey = "MCPReviewBasketID"
+    static let mcpHTTPEnabledKey = "MCPHTTPEnabled"
     static let mcpAllowDirectSendKey = "MCPAllowDirectSend"
     static let weChatInboxEnabledKey = "WeChatInboxEnabled"
     static let weChatInboxFileLimitKey = "WeChatInboxFileLimitMiB"

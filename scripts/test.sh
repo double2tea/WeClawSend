@@ -22,7 +22,7 @@ swiftc -parse-as-library \
 
 swiftc -parse-as-library \
     "$ROOT/Sources/WeClawInboxPaths/InboxStoragePaths.swift" \
-    "$ROOT/Sources/WeClawCLI/MCPInbox.swift" \
+    "$ROOT/Sources/WeClawInboxPaths/MCPInbox.swift" \
     "$ROOT/Tests/MCPInboxChecks/main.swift" \
     -o "$TEST_DIR/mcp-inbox-checks"
 "$TEST_DIR/mcp-inbox-checks"
@@ -105,6 +105,9 @@ swiftc \
     "$ROOT/Sources/WeClawSend/SendCoordinator.swift" \
     "$ROOT/Sources/WeClawSend/SendResultNotificationBatch.swift" \
     "$ROOT/Sources/WeClawSend/DiagnosticExporter.swift" \
+    "$ROOT/Sources/WeClawInboxPaths/MCPInbox.swift" \
+    "$ROOT/Sources/WeClawInboxPaths/MCPToolCatalog.swift" \
+    "$ROOT/Sources/WeClawSend/MCPHTTPServer.swift" \
     "$ROOT/Sources/WeClawSend/EmbeddedBridgeServer.swift" \
     "$ROOT/Tests/ComponentChecks/main.swift" \
     -o "$TEST_DIR/component-checks"

@@ -7,6 +7,7 @@ struct ServicesView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsDefaultDelayPicker = false
+    @State private var showsMCPHTTPRotationConfirm = false
     @State private var hoveredPage: WeClawSettingsPage?
     private static let qrContext = CIContext()
 
@@ -47,6 +48,12 @@ struct ServicesView: View {
             ) { seconds in
                 model.setSendDefaultDelaySeconds(seconds)
             }
+        }
+        .alert("更换 HTTP MCP 令牌？", isPresented: $showsMCPHTTPRotationConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("更换", role: .destructive) { model.rotateMCPHTTPToken() }
+        } message: {
+            Text("旧令牌会失效，已连接的 HTTP 客户端需要重新配置。STDIO 不受影响。")
         }
     }
 
@@ -716,6 +723,28 @@ struct ServicesView: View {
 
                 Divider().opacity(0.35).padding(.vertical, 2)
 
+                settingRow(
+                    icon: "point.3.connected.trianglepath.dotted",
+                    title: "本机 HTTP MCP",
+                    subtitle: "需启用本地接口 · 仅限此 Mac",
+                    isOn: Binding(
+                        get: { model.mcpHTTPEnabled },
+                        set: { model.setMCPHTTPEnabled($0) }
+                    )
+                )
+                if model.mcpHTTPEnabled && model.localAPIEnabled {
+                    HStack(spacing: 6) {
+                        Button("复制地址", action: model.copyMCPHTTPAddress)
+                        Button("复制令牌", action: model.copyMCPHTTPToken)
+                        Spacer()
+                        Button("更换令牌…") { showsMCPHTTPRotationConfirm = true }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                if let notice = model.mcpHTTPNotice { compactDescription(notice) }
+
+                Divider().opacity(0.35).padding(.vertical, 2)
                 settingRow(
                     icon: "paperplane",
                     title: "允许 MCP 直接发送",

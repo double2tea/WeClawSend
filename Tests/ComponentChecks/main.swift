@@ -4165,15 +4165,26 @@ let apiResult = ResultBox()
 let apiFinished = DispatchSemaphore(value: 0)
 let apiPort = UInt16(30_000 + ProcessInfo.processInfo.processIdentifier % 10_000)
 let apiBasketID = UUID()
+let apiInboxRoot = apiDirectory.appendingPathComponent("fixture-inbox").resolvingSymlinksInPath()
+let apiInboxID = String(repeating: "a", count: 64)
+let apiInboxFolder = apiInboxRoot.appendingPathComponent(apiInboxID)
+let apiInboxAttachment = apiInboxFolder.appendingPathComponent("Files/sample.wav")
+try FileManager.default.createDirectory(at: apiInboxAttachment.deletingLastPathComponent(), withIntermediateDirectories: true)
+try Data("disposable fixture".utf8).write(to: apiInboxAttachment)
+try JSONSerialization.data(withJSONObject: [
+    "id": apiInboxID, "saved": true, "name": "sample.wav", "kind": 4, "date": 100,
+    "reference": ["key": "must-not-be-exposed"]
+]).write(to: apiInboxFolder.appendingPathComponent("item.json"))
 Task {
     let server = EmbeddedBridgeServer(
         coordinator: SendCoordinator(
             weChat: WeChatService(),
             scheduledStoreURL: apiDirectory.appendingPathComponent("plans.json")
         ),
-        port: apiPort
+        port: apiPort, mcpInboxRoot: apiInboxRoot
     )
     server.setSendHandler { request in
+        if request.mcpMode == .direct { throw BackendError.rejected("MCP 直发已关闭") }
         if request.fileName == "conflict.txt" {
             throw FileIntakeConflictError(existingSource: .folderWatch)
         }
@@ -4245,12 +4256,123 @@ Task {
         let conflictObject = try JSONSerialization.jsonObject(with: conflictData) as! [String: Any]
         precondition(conflictObject["ok"] as? Bool == false)
         precondition((conflictObject["error"] as? String)?.contains("文件夹监控") == true)
+
+        // Real loopback requests use an isolated server, an isolated inbox, and a fake send handler.
+        let address = URL(string: "http://127.0.0.1:\(apiPort)/mcp")!
+        let token = String(repeating: "t", count: 64)
+        let protocolVersion = "2025-11-25"
+        func request(_ message: [String: Any]? = nil, method: String = "POST",
+                     credential: String? = nil, sessionID: String? = nil,
+                     origin: String? = nil, version: String? = nil) async throws -> (HTTPURLResponse, Data) {
+            var request = URLRequest(url: address, timeoutInterval: 2)
+            request.httpMethod = method
+            request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if let credential { request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization") }
+            if let sessionID { request.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id") }
+            if let origin { request.setValue(origin, forHTTPHeaderField: "Origin") }
+            if let version { request.setValue(version, forHTTPHeaderField: "Mcp-Protocol-Version") }
+            if let message { request.httpBody = try JSONSerialization.data(withJSONObject: message) }
+            let (data, response) = try await session.data(for: request)
+            return (response as! HTTPURLResponse, data)
+        }
+        let hello: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [
+            "protocolVersion": protocolVersion, "capabilities": [:], "clientInfo": ["name": "fixture", "version": "1"]
+        ]]
+        let off = try await request(hello, credential: token)
+        precondition(off.0.statusCode == 404)
+        server.setMCPHTTPToken(token)
+        let missing = try await request(hello)
+        let wrong = try await request(hello, credential: String(repeating: "b", count: 64))
+        let foreign = try await request(hello, credential: token, origin: "https://untrusted.example")
+        let opaque = try await request(hello, credential: token, origin: "null")
+        precondition(missing.0.statusCode == 401 && wrong.0.statusCode == 401)
+        precondition(foreign.0.statusCode == 403 && opaque.0.statusCode == 403)
+        let opened = try await request(hello, credential: token)
+        precondition(opened.0.statusCode == 200)
+        precondition(opened.0.value(forHTTPHeaderField: "Cache-Control") == "no-store")
+        let sid = opened.0.value(forHTTPHeaderField: "Mcp-Session-Id")!
+        let tools: [String: Any] = ["jsonrpc": "2.0", "id": 2, "method": "tools/list"]
+        let tooSoon = try await request(tools, credential: token, sessionID: sid, version: protocolVersion)
+        precondition(tooSoon.0.statusCode == 400)
+        let ready = try await request(["jsonrpc": "2.0", "method": "notifications/initialized"],
+                                      credential: token, sessionID: sid, version: protocolVersion)
+        precondition(ready.0.statusCode == 202 && ready.1.isEmpty)
+        let listed = try await request(tools, credential: token, sessionID: sid, version: protocolVersion)
+        precondition(listed.0.statusCode == 200 && String(decoding: listed.1, as: UTF8.self).contains("weclaw_receive"))
+        let unsupported = try await request(tools, credential: token, sessionID: sid, version: "9999-01-01")
+        precondition(unsupported.0.statusCode == 400)
+        func tool(_ name: String, _ args: [String: Any] = [:]) async throws -> (HTTPURLResponse, Data) {
+            try await request(["jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                               "params": ["name": name, "arguments": args]],
+                              credential: token, sessionID: sid, version: protocolVersion)
+        }
+        let status = try await tool("weclaw_status")
+        precondition(status.0.statusCode == 200 && String(decoding: status.1, as: UTF8.self).contains("wechat_connected"))
+        let inbox = try await tool("weclaw_inbox_list")
+        let inboxText = String(decoding: inbox.1, as: UTF8.self)
+        precondition(inbox.0.statusCode == 200 && inboxText.contains("sample.wav") && !inboxText.contains("must-not-be-exposed"))
+        let received = try await tool("weclaw_receive", ["id": apiInboxID])
+        precondition(received.0.statusCode == 200 && String(decoding: received.1, as: UTF8.self).contains("local_path"))
+        let queued = try await tool("weclaw_send", ["file_path": apiFile.path])
+        precondition(queued.0.statusCode == 200 && String(decoding: queued.1, as: UTF8.self).contains("added_to_basket"))
+        let rejected = try await tool("weclaw_send", ["file_path": apiFile.path, "mode": "direct"])
+        precondition(String(decoding: rejected.1, as: UTF8.self).contains("直发已关闭"))
+        let stream = try await request(method: "GET", credential: token, sessionID: sid, version: protocolVersion)
+        precondition(stream.0.statusCode == 405)
+        let closed = try await request(method: "DELETE", credential: token, sessionID: sid, version: protocolVersion)
+        precondition(closed.0.statusCode == 204)
+        let expired = try await request(tools, credential: token, sessionID: sid, version: protocolVersion)
+        precondition(expired.0.statusCode == 404)
+        if let python = ProcessInfo.processInfo.environment["WECLAW_MCP_HTTP_SDK_PYTHON"] {
+            let client = Process()
+            client.executableURL = URL(fileURLWithPath: python)
+            client.environment = [
+                "PATH": "/usr/bin:/bin",
+                "NO_PROXY": "127.0.0.1,localhost",
+                "WECLAW_FIXTURE_MCP_TOKEN": token
+            ]
+            client.arguments = ["-c", """
+                import asyncio, os, sys
+                from mcp import ClientSession
+                from mcp.client.streamable_http import streamablehttp_client
+                async def check():
+                    headers = {"Authorization": "Bearer " + os.environ["WECLAW_FIXTURE_MCP_TOKEN"]}
+                    async with streamablehttp_client(sys.argv[1], headers=headers, timeout=2) as (r, w, session):
+                        async with ClientSession(r, w) as client:
+                            info = await client.initialize()
+                            assert info.protocolVersion == "2025-11-25"
+                            tools = await client.list_tools()
+                            assert len(tools.tools) == 4 and session()
+                            status = await client.call_tool("weclaw_status", {})
+                            assert not status.isError, status
+                asyncio.run(check())
+                print("Official Python SDK successfully connected and called a tool")
+            """, address.absoluteString]
+            try client.run()
+            client.waitUntilExit()
+            precondition(client.terminationStatus == 0)
+        }
+        server.setMCPHTTPToken(String(repeating: "r", count: 64))
+        let revoked = try await request(hello, credential: token)
+        precondition(revoked.0.statusCode == 401)
+        let policyCheck = MCPHTTPServer()
+        policyCheck.setToken(token)
+        let hostileHost = await policyCheck.handle(method: "POST",
+            headers: ["host": ["untrusted.example:\(apiPort)"], "authorization": ["Bearer " + token]],
+            body: Data(), port: apiPort,
+            coordinator: SendCoordinator(weChat: WeChatService(),
+                scheduledStoreURL: apiDirectory.appendingPathComponent("policy-plans.json")),
+            sendHandler: nil)
+        precondition(hostileHost.status == 403)
+        print("Local Streamable HTTP MCP checks passed (auth, origin, sessions, tools and direct-send policy)")
+
     } catch {
         apiResult.error = error
     }
     apiFinished.signal()
 }
-precondition(apiFinished.wait(timeout: .now() + 8) == .success)
+precondition(apiFinished.wait(timeout: .now() + 22) == .success)
 if let error = apiResult.error { throw error }
 
 // The status item must open on the initial press, even without a delivered mouseUp.

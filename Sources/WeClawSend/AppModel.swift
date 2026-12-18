@@ -107,6 +107,8 @@ final class AppModel: ObservableObject {
 
     private let weChatInbox = WeChatInboxStore()
     @Published private(set) var mcpAllowDirectSend = UserDefaults.standard.bool(forKey: AppSettings.mcpAllowDirectSendKey)
+    @Published private(set) var mcpHTTPEnabled = UserDefaults.standard.bool(forKey: AppSettings.mcpHTTPEnabledKey)
+    @Published private(set) var mcpHTTPNotice: String?
     @Published private(set) var mcpInstallNotice: String?
     @Published private(set) var isInstallingMCP = false
     @Published private(set) var inboxEnabled = UserDefaults.standard.bool(forKey: AppSettings.weChatInboxEnabledKey)
@@ -272,6 +274,7 @@ final class AppModel: ObservableObject {
         observe(runtime)
         observeScheduledSends(runtime)
         if localAPIEnabled {
+            configureMCPHTTP()
             runtime.server.start()
         } else {
             bridgeStatus = .offline
@@ -602,9 +605,11 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(enabled, forKey: AppSettings.localAPIEnabledKey)
         if enabled {
             bridgeStatus = .checking
+            configureMCPHTTP()
             runtime.server.start()
         } else {
             bridgeStatus = .offline
+            runtime.server.setMCPHTTPToken(nil)
             runtime.server.stop()
         }
     }
@@ -2269,6 +2274,72 @@ final class AppModel: ObservableObject {
         case .streamCreationFailed:
             folderWatchStatusText = "监控启动失败"
             presentedError = "无法启动文件夹监控"
+        }
+    }
+
+    func setMCPHTTPEnabled(_ enabled: Bool) {
+        mcpHTTPEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: AppSettings.mcpHTTPEnabledKey)
+        configureMCPHTTP()
+    }
+
+    private func configureMCPHTTP() {
+        guard mcpHTTPEnabled, localAPIEnabled else {
+            runtime.server.setMCPHTTPToken(nil)
+            mcpHTTPNotice = mcpHTTPEnabled ? "先开启本地接口，HTTP MCP 才会监听。" : nil
+            return
+        }
+        do {
+            runtime.server.setMCPHTTPToken(try MCPHTTPTokenStore.token())
+            mcpHTTPNotice = nil
+        } catch {
+            runtime.server.setMCPHTTPToken(nil)
+            mcpHTTPEnabled = false
+            UserDefaults.standard.set(false, forKey: AppSettings.mcpHTTPEnabledKey)
+            mcpHTTPNotice = error.localizedDescription
+        }
+    }
+
+    func copyMCPHTTPAddress() {
+        let clipboard = NSPasteboard.general
+        clipboard.clearContents()
+        mcpHTTPNotice = clipboard.setString("http://127.0.0.1:\(EmbeddedBridgeServer.port)/mcp", forType: .string)
+            ? "已复制本机地址。" : "无法复制本机地址。"
+    }
+
+    func copyMCPHTTPToken() {
+        guard mcpHTTPEnabled, localAPIEnabled else { return }
+        do {
+            let secret = try MCPHTTPTokenStore.token()
+            runtime.server.setMCPHTTPToken(secret)
+            let clipboard = NSPasteboard.general
+            let item = NSPasteboardItem()
+            item.setString(secret, forType: .string)
+            item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+            item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
+            clipboard.clearContents()
+            guard clipboard.writeObjects([item]) else {
+                mcpHTTPNotice = "无法复制令牌。"
+                return
+            }
+            let count = clipboard.changeCount
+            mcpHTTPNotice = "已复制令牌，45 秒后清除。不要贴到聊天里。"
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(45))
+                if NSPasteboard.general.changeCount == count { NSPasteboard.general.clearContents() }
+            }
+        } catch {
+            mcpHTTPNotice = error.localizedDescription
+        }
+    }
+
+    func rotateMCPHTTPToken() {
+        guard mcpHTTPEnabled, localAPIEnabled else { return }
+        do {
+            runtime.server.setMCPHTTPToken(try MCPHTTPTokenStore.token(rotate: true))
+            mcpHTTPNotice = "旧令牌已失效，请重新复制。"
+        } catch {
+            mcpHTTPNotice = error.localizedDescription
         }
     }
 
