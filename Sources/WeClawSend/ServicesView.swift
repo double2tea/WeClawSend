@@ -6,6 +6,7 @@ struct ServicesView: View {
     @ObservedObject var model: AppModel
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(AppSettings.shelfAutoNameKey) private var shelfAutoName = true
     @State private var showsDefaultDelayPicker = false
     @State private var showsMCPHTTPRotationConfirm = false
     @State private var hoveredPage: WeClawSettingsPage?
@@ -1012,13 +1013,10 @@ struct ServicesView: View {
                         Divider().opacity(0.35).padding(.vertical, 6)
 
                         settingRow(
-                            icon: "tray",
-                            title: "关闭窗口后保留",
-                            subtitle: "关闭后隐藏非空篮；空篮仍会删除",
-                            isOn: Binding(
-                                get: { model.shelfKeepItemsOnClose },
-                                set: { model.setShelfKeepItemsOnClose($0) }
-                            )
+                            icon: "textformat",
+                            title: "自动命名文件篮",
+                            subtitle: "用首个单文件或文件夹命名",
+                            isOn: $shelfAutoName
                         )
 
                         Divider().opacity(0.35).padding(.vertical, 6)

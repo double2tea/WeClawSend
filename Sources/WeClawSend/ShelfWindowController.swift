@@ -815,6 +815,7 @@ final class ShelfWindowController: NSObject, NSWindowDelegate {
     }
 
     private func toggleAlwaysOnTop() {
+        basket.keepAsPersistentBasket()
         session.isAlwaysOnTop.toggle()
         panel.level = session.isAlwaysOnTop ? .floating : .normal
         publishWindowState()

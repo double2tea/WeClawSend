@@ -1074,10 +1074,8 @@ failedNotchTransfer.status = .failed
 failedNotchTransfer.message = "网络失败"
 precondition(notchTracker.state(in: [sendingNotchTransfer, failedNotchTransfer]) == .failure("网络失败"))
 
-precondition(FileBasketCloseAction.resolve(isEmpty: true, keepItemsOnClose: true) == .delete)
-precondition(FileBasketCloseAction.resolve(isEmpty: true, keepItemsOnClose: false) == .delete)
-precondition(FileBasketCloseAction.resolve(isEmpty: false, keepItemsOnClose: false) == .delete)
-precondition(FileBasketCloseAction.resolve(isEmpty: false, keepItemsOnClose: true) == .hide)
+precondition(FileBasketCloseAction.resolve(canDiscardTemporaryBasket: true) == .delete)
+precondition(FileBasketCloseAction.resolve(canDiscardTemporaryBasket: false) == .hide)
 
 let marqueeFirstID = UUID()
 let marqueeSecondID = UUID()
@@ -1483,6 +1481,55 @@ try MainActor.assumeIsolated {
     precondition(customDefaults.data(forKey: AppSettings.fileBasketArchiveKey) == nil)
     customDefaults.removePersistentDomain(forName: customDefaultsName)
 
+    // Only pristine temporary baskets can be discarded, and automatic titles
+    // are opt-out, persist across launches, and never overwrite legacy/manual names.
+    let refSuite = "WeClawSend.BasketRefine.\(UUID())"
+    guard let refDefaults = UserDefaults(suiteName: refSuite) else {
+        preconditionFailure("无法创建文件篮清理测试 UserDefaults")
+    }
+    defer { refDefaults.removePersistentDomain(forName: refSuite) }
+    let refine = FileBasketStore(defaults: refDefaults)
+    let explicit = refine.createBasket()
+    let draft = refine.createBasket(temporary: true)
+    let explicitPin = refine.createBasket(temporary: true)
+    explicitPin.keepAsPersistentBasket()
+    let routedOrVisible = refine.createBasket(temporary: true)
+    let custom = refine.createBasket(temporary: true)
+    custom.setAppearance(color: .purple, backgroundOpacity: 0.9)
+    let sameName = refine.createBasket(temporary: true)
+    _ = sameName.rename(to: sameName.title)
+    let used = refine.createBasket(temporary: true)
+    let media = shelfFile.deletingLastPathComponent().appending(path: "客户混音.mov")
+    try Data([1, 2, 3]).write(to: media)
+    defer { try? FileManager.default.removeItem(at: media) }
+    precondition(used.add(urls: [media]) == 1 && used.title == "客户混音")
+    precondition(!used.isDisposableEmpty)
+    used.clear()
+    let remaining = refine.disposableBasketIDs(excluding: [routedOrVisible.id])
+    precondition(remaining == [draft.id])
+    precondition(refine.basket(id: explicit.id) != nil)
+    refine.removeBaskets(ids: remaining)
+    precondition(FileManager.default.fileExists(atPath: media.path))
+
+    let restoredRefine = FileBasketStore(defaults: refDefaults)
+    let restoredUsed = restoredRefine.basket(id: used.id)!
+    precondition(restoredUsed.title == "客户混音" && !restoredUsed.isDisposableEmpty)
+    precondition(restoredUsed.add(urls: [shelfDirectory]) == 1 && restoredUsed.title == "客户混音")
+    let manuallyNamed = restoredRefine.createBasket()
+    _ = manuallyNamed.rename(to: "手动名称")
+    precondition(manuallyNamed.add(urls: [media]) == 1 && manuallyNamed.title == "手动名称")
+    let titledDirectory = shelfDirectory.appending(path: "交付文件夹")
+    try FileManager.default.createDirectory(at: titledDirectory, withIntermediateDirectories: true)
+    let folderNamed = restoredRefine.createBasket()
+    precondition(folderNamed.add(urls: [titledDirectory]) == 1 && folderNamed.title == "交付文件夹")
+    let multi = restoredRefine.createBasket()
+    let multiName = multi.title
+    precondition(multi.add(urls: [media, shelfDirectory]) == 2 && multi.title == multiName)
+    refDefaults.set(false, forKey: AppSettings.shelfAutoNameKey)
+    let optedOut = restoredRefine.createBasket()
+    let optedOutName = optedOut.title
+    precondition(optedOut.add(urls: [media]) == 1 && optedOut.title == optedOutName)
+
     let legacyArchiveDefaultsName = "WeClawSend.FileBasketArchive.Legacy.\(UUID())"
     guard let legacyArchiveDefaults = UserDefaults(suiteName: legacyArchiveDefaultsName) else {
         preconditionFailure("无法创建旧版文件篮测试 UserDefaults")
@@ -1511,6 +1558,10 @@ try MainActor.assumeIsolated {
     precondition(legacyArchiveStore.baskets.count == 1)
     precondition(legacyArchiveStore.baskets[0].color == .graphite)
     precondition(legacyArchiveStore.baskets[0].backgroundOpacity == 0.9)
+    legacyArchiveStore.baskets[0].clear()
+    precondition(legacyArchiveStore.disposableBasketIDs().isEmpty)
+    precondition(legacyArchiveStore.baskets[0].add(urls: [shelfDirectory]) == 1)
+    precondition(legacyArchiveStore.baskets[0].title == "旧版文件篮")
     legacyArchiveDefaults.removePersistentDomain(forName: legacyArchiveDefaultsName)
 
     try FileManager.default.removeItem(at: shelfFile)

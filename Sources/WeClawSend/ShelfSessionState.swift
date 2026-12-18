@@ -14,8 +14,8 @@ enum FileBasketCloseAction: Equatable {
     case hide
     case delete
 
-    static func resolve(isEmpty: Bool, keepItemsOnClose: Bool) -> Self {
-        isEmpty || !keepItemsOnClose ? .delete : .hide
+    static func resolve(canDiscardTemporaryBasket: Bool) -> Self {
+        canDiscardTemporaryBasket ? .delete : .hide
     }
 }
 

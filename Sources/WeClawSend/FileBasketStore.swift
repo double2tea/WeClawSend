@@ -19,6 +19,8 @@ private struct FileBasketSnapshot: Codable {
     let windowState: FileBasketWindowState
     let color: FileBasketColor?
     let backgroundOpacity: Double?
+    let canAutoName: Bool?
+    let disposableWhenEmpty: Bool?
 }
 
 private struct FileBasketArchive: Codable {
@@ -56,8 +58,10 @@ final class FileBasketStore: ObservableObject {
     }
 
     @discardableResult
-    func createBasket() -> ShelfModel {
-        let basket = ShelfModel(title: nextTitle())
+    func createBasket(temporary: Bool = false) -> ShelfModel {
+        let basket = ShelfModel(
+            title: nextTitle(), canAutoName: true, disposableWhenEmpty: temporary
+        )
         baskets.append(basket)
         windowStates[basket.id] = FileBasketWindowState(
             origin: nil,
@@ -92,11 +96,10 @@ final class FileBasketStore: ObservableObject {
         persistIfNeeded()
     }
 
-    func discardEmptyBaskets(except keepIDs: Set<UUID> = []) {
-        let ids = Set(baskets.compactMap { basket in
-            basket.items.isEmpty && !keepIDs.contains(basket.id) ? basket.id : nil
+    func disposableBasketIDs(excluding keepIDs: Set<UUID> = []) -> Set<UUID> {
+        Set(baskets.compactMap { basket in
+            basket.isDisposableEmpty && !keepIDs.contains(basket.id) ? basket.id : nil
         })
-        removeBaskets(ids: ids)
     }
 
     func markRecent(id: UUID) {
@@ -143,6 +146,10 @@ final class FileBasketStore: ObservableObject {
         observations[basket.id] = basket.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
+        basket.shouldAutoName = { [weak self] url in
+            guard let self, !BasketTextClipStore.isManaged(url), !BasketImageClipStore.isManaged(url) else { return false }
+            return self.defaults.object(forKey: AppSettings.shelfAutoNameKey) as? Bool ?? true
+        }
         basket.onChange = { [weak self] in
             self?.persistIfNeeded()
         }
@@ -169,7 +176,9 @@ final class FileBasketStore: ObservableObject {
                 title: snapshot.title,
                 items: snapshot.items,
                 color: snapshot.color ?? .graphite,
-                backgroundOpacity: snapshot.backgroundOpacity ?? 0.9
+                backgroundOpacity: snapshot.backgroundOpacity ?? 0.9,
+                canAutoName: snapshot.canAutoName ?? false,
+                disposableWhenEmpty: snapshot.disposableWhenEmpty ?? false
             )
             baskets.append(basket)
             windowStates[basket.id] = snapshot.windowState
@@ -238,7 +247,9 @@ final class FileBasketStore: ObservableObject {
                 items: basket.items,
                 windowState: windowState(for: basket.id),
                 color: basket.color,
-                backgroundOpacity: basket.backgroundOpacity
+                backgroundOpacity: basket.backgroundOpacity,
+                canAutoName: basket.canAutoName,
+                disposableWhenEmpty: basket.disposableWhenEmpty
             )
         }
         let archive = FileBasketArchive(baskets: snapshots, recentBasketID: recentBasketID)

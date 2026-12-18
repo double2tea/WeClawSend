@@ -189,6 +189,7 @@ enum AppSettings {
     static let finderShortcutDefaultsVersionKey = "FinderShortcutDefaultsVersion"
     static let shelfAlwaysOnTopKey = "ShelfAlwaysOnTop"
     static let shelfKeepItemsOnCloseKey = "ShelfKeepItemsOnClose"
+    static let shelfAutoNameKey = "ShelfAutoName"
     static let shelfRestoreOnLaunchKey = "ShelfRestoreOnLaunch"
     static let shelfClearAfterSendKey = "ShelfClearAfterSend"
     static let shelfStoredItemsKey = "ShelfStoredItems"
