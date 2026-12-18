@@ -581,8 +581,7 @@ private struct BasketMediaWaveformView: View {
                 Capsule().fill(Color.primary.opacity(0.06))
                 if samples.isEmpty {
                     if isLoading {
-                        ProgressView()
-                            .controlSize(.small)
+                        InlineActivity(label: "正在读取音频波形")
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         Capsule()

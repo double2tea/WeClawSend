@@ -148,7 +148,7 @@ struct NotchTransferTracker: Equatable {
             guard let transfer = latestByPath[path] else { return 0 }
             switch transfer.status {
             case .queued: return 0
-            case .sending: return transfer.progress
+            case .sending: return transfer.uploadFraction
             case .sent: return 1
             case .failed: return nil
             }
@@ -759,9 +759,7 @@ private struct NotchDropCapsuleView: View {
             ZStack {
                 Circle().fill(tint.opacity(0.16))
                 if spins {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(tint)
+                    InlineActivity(label: title)
                 } else {
                     Image(systemName: symbol)
                         .font(.system(size: 11, weight: .bold))
@@ -800,7 +798,7 @@ private struct NotchDropCapsuleView: View {
     }
 
     private var motion: Animation? {
-        reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78)
+        reduceMotion ? nil : Brand.Motion.panel
     }
 
     private var foldWidth: CGFloat {

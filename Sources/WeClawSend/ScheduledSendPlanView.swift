@@ -10,10 +10,8 @@ struct ScheduledSendPlanView: View {
     let cancel: () -> Void
     let onHoverChange: (Bool) -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsCustomDelayPicker = false
     @State private var showsDeliveryReview = false
-    @State private var isHovered = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 9) {
@@ -49,15 +47,7 @@ struct ScheduledSendPlanView: View {
         }
         .padding(.vertical, 7)
         .padding(.horizontal, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected || isHovered ? Brand.surfaceElevated : .clear)
-        )
-        .onHover { hovering in
-            isHovered = hovering
-            onHoverChange(hovering)
-        }
-        .animation(reduceMotion ? nil : Brand.Motion.hover, value: isHovered)
+        .modifier(QueueRowHighlight(isSelected: isSelected, onHoverChange: onHoverChange))
         .sheet(isPresented: $showsCustomDelayPicker) {
             ScheduledSendCustomDelayPicker(
                 title: "修改延时",

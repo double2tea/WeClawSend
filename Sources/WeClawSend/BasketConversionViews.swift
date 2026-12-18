@@ -201,7 +201,7 @@ struct BasketConversionSettingsView: View {
                     editing = BasketConversionPreset(name: "新预设", action: .mp4, settings: BasketConversionSettings())
                 } label: { Label("新建", systemImage: "plus") }
             }
-            Text("保存独立参数，按文件类型出现在文件篮与右键菜单。")
+            Text("预设可从文件篮或右键菜单使用。").lineLimit(1)
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             FFmpegSetupView()
             if store.presets.isEmpty {
@@ -285,7 +285,9 @@ struct BasketConversionSettingsView: View {
                 Text(outputFolder.isEmpty ? BasketConversionSettings.defaultOutputFolder.path : outputFolder)
                     .foregroundStyle(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
-            Text("输出规则对所有预设共用。同名自动编号，不覆盖原文件；结果加入文件篮，不自动发送。")
+            Text("同名自动编号；结果加入文件篮。")
+                .lineLimit(1)
+                .help("规则适用所有预设。不会覆盖原文件，也不会自动发送。")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(12).background(Brand.surface, in: RoundedRectangle(cornerRadius: 10))
@@ -323,18 +325,18 @@ struct FFmpegSetupView: View {
                 Label(support.isAvailable ? "FFmpeg 已就绪" : "FFmpeg 扩展格式",
                       systemImage: support.isAvailable ? "checkmark.circle" : "shippingbox").fontWeight(.medium)
                 Spacer()
-                if support.isBusy { ProgressView().controlSize(.mini) }
+                if support.isBusy { InlineActivity(label: "正在处理 FFmpeg") }
                 Button("检测本机", action: support.detect).disabled(support.isBusy)
                 if !support.isAvailable {
                     Button("一键安装", action: support.install).disabled(support.isBusy)
                 }
             }
             if !support.isAvailable {
-                Text(support.status).foregroundStyle(.secondary).lineLimit(2)
+                Text(support.status).foregroundStyle(.secondary).lineLimit(1).help(support.status)
             }
             if !support.isAvailable {
-                Text("安装到 App 支持目录，无需 Homebrew 或管理员权限。")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("无需 Homebrew 或管理员权限。")
+                    .foregroundStyle(.secondary).lineLimit(1)
             }
             if let error = support.errorMessage {
                 Text(error).foregroundStyle(Brand.danger).fixedSize(horizontal: false, vertical: true)
@@ -436,9 +438,7 @@ struct BasketConversionBar: View {
                             .progressViewStyle(.linear)
                             .accessibilityLabel("转换进度")
                     } else {
-                        ProgressView()
-                            .controlSize(.small)
-                            .accessibilityLabel("正在处理文件")
+                        InlineActivity(label: "正在处理文件")
                     }
                     HStack {
                         Text(controller.isScanning ? "正在扫描文件夹…" : "已完成 \(controller.completedCount)/\(controller.totalCount) 个")

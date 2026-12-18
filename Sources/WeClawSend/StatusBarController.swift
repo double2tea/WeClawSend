@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         guard let button = statusItem.button else { return }
         button.image = Brand.menuBarImage
-        button.toolTip = "\(Brand.name) · 拖入立即发送 · \(model.shelfGlobalShortcut.displayText) 显示最近文件篮 · 右键管理文件篮"
+        button.toolTip = "\(Brand.name) · 拖入立即发送 · \(model.shelfGlobalShortcut.displayText) 显示最近文件篮 · 右键管理文件篮或退出"
 
         let dropView = StatusItemDropView(frame: .zero)
         dropView.translatesAutoresizingMaskIntoConstraints = false
@@ -142,15 +142,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         popover.delegate = self
         self.statusItem = statusItem
         observeMenuBarActivity()
-        model.$showsServices.combineLatest(model.$showsInbox)
-            .map { $0 && !$1 }
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] usesSettingsWidth in
-                self?.applyPopoverWidth(settings: usesSettingsWidth)
-            }
-            .store(in: &statusItemCancellables)
-
 
         shelfActivationController.onShortcut = { [weak self] in
             self?.popover.close()
@@ -311,6 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     func popoverDidShow(_ notification: Notification) {
+        model.setInboxPanelVisible(true)
         makePopoverKey()
     }
 
@@ -319,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     func popoverDidClose(_ notification: Notification) {
+        model.setInboxPanelVisible(false)
         statusItem?.button?.highlight(false)
         model.queueHoverSelection = nil
         model.stopMonitoringServices()
@@ -341,14 +334,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             closeOpenPanel()
         }
         guard !popover.isShown, let dropView = statusDropView else { return }
-        applyPopoverWidth(settings: model.showsServices && !model.showsInbox)
         popover.show(relativeTo: dropView.bounds, of: dropView, preferredEdge: .minY)
         makePopoverKey()
-    }
-
-    private func applyPopoverWidth(settings: Bool) {
-        let size = NSSize(width: settings ? Brand.settingsWidth : Brand.panelWidth, height: Brand.panelHeight)
-        if popover.contentSize != size { popover.contentSize = size }
     }
 
     private func isPointerOverStatusItem(_ point: NSPoint) -> Bool {
@@ -423,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     private func menuBarTooltip(_ activity: MenuBarActivity) -> String {
-        let base = "\(Brand.name) · 拖入立即发送 · \(model.shelfGlobalShortcut.displayText) 显示最近文件篮 · 右键管理文件篮"
+        let base = "\(Brand.name) · 拖入立即发送 · \(model.shelfGlobalShortcut.displayText) 显示最近文件篮 · 右键管理文件篮或退出"
         if activity.isSending, activity.badgeCount > 0 {
             return "发送中 · 队列 \(activity.badgeCount) · \(base)"
         }
@@ -911,7 +898,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     @objc private func quitFromMenu() {
-        NSApp.terminate(nil)
+        model.quit()
     }
 
     @objc private func toggleShelfFromMenu() {

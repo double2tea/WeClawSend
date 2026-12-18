@@ -164,8 +164,10 @@ enum AppSettings {
     }
 
     static let mcpReviewBasketIDKey = "MCPReviewBasketID"
+    static let mcpHTTPEnabledKey = "MCPHTTPEnabled"
     static let mcpAllowDirectSendKey = "MCPAllowDirectSend"
     static let weChatInboxEnabledKey = "WeChatInboxEnabled"
+    static let weChatInboxViewedIDsKey = "WeChatInboxViewedIDs"
     static let weChatInboxFileLimitKey = "WeChatInboxFileLimitMiB"
     static let shelfEnabledKey = "ShelfEnabled"
     static let notchDropZoneEnabledKey = "NotchDropZoneEnabled"
@@ -187,6 +189,7 @@ enum AppSettings {
     static let finderShortcutDefaultsVersionKey = "FinderShortcutDefaultsVersion"
     static let shelfAlwaysOnTopKey = "ShelfAlwaysOnTop"
     static let shelfKeepItemsOnCloseKey = "ShelfKeepItemsOnClose"
+    static let shelfAutoNameKey = "ShelfAutoName"
     static let shelfRestoreOnLaunchKey = "ShelfRestoreOnLaunch"
     static let shelfClearAfterSendKey = "ShelfClearAfterSend"
     static let shelfStoredItemsKey = "ShelfStoredItems"

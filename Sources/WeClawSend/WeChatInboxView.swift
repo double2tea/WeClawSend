@@ -5,11 +5,14 @@ import SwiftUI
 struct WeChatInboxView: View {
     @ObservedObject var model: AppModel
     @State private var query = ""
+    @State private var appliedQuery = ""
     @State private var filter: Filter = .all
     @State private var category: InboxDisplayCategory?
     @FocusState private var searchFocused: Bool
     @State private var missingCopies: Set<String> = []
     @State private var previewURL: URL?
+    @State private var trashCandidate: WeChatInboxItem?
+    @State private var showsTrashConfirmation = false
     @State private var checkGeneration = 0
 
     private enum Filter: String, CaseIterable {
@@ -28,7 +31,7 @@ struct WeChatInboxView: View {
     }
 
     private var scope: Filters {
-        Filters(query: query.trimmingCharacters(in: .whitespacesAndNewlines), filter: filter, category: category)
+        Filters(query: appliedQuery, filter: filter, category: category)
     }
 
     var body: some View {
@@ -73,6 +76,25 @@ struct WeChatInboxView: View {
             footer(visibleCount: items.count)
         }
         .quickLookPreview($previewURL)
+        .alert("移到废纸篓？", isPresented: $showsTrashConfirmation, presenting: trashCandidate) { item in
+            Button("取消", role: .cancel) { trashCandidate = nil }
+            Button("移到废纸篓", role: .destructive) {
+                trashCandidate = nil
+                previewURL = nil
+                model.trashInboxItem(item)
+            }
+        } message: { item in
+            Text("只移走「\(item.name)」的本机副本，不影响微信里的原消息。")
+        }
+        .task(id: query) { [query] in
+            let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !normalized.isEmpty {
+                do { try await Task.sleep(for: .milliseconds(120)) }
+                catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            appliedQuery = normalized
+        }
         .task(id: CopyCheck(savedIDs: model.inboxItems.filter(\.saved).map(\.id), generation: checkGeneration)) {
             await checkLocalCopies()
         }
@@ -96,6 +118,7 @@ struct WeChatInboxView: View {
             .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
             .help("打开保存目录")
             .accessibilityLabel("打开保存目录")
+            PanelMoreMenu(model: model)
         }
     }
 
@@ -111,7 +134,10 @@ struct WeChatInboxView: View {
                 .accessibilityLabel("搜索文件名")
                 .focused($searchFocused)
             if !query.isEmpty {
-                Button { query = "" } label: {
+                Button {
+                    query = ""
+                    appliedQuery = ""
+                } label: {
                     Image(systemName: "xmark.circle.fill")
                 }
                 .buttonStyle(.plain)
@@ -191,7 +217,9 @@ struct WeChatInboxView: View {
     @ViewBuilder
     private func contentList(_ items: [WeChatInboxItem]) -> some View {
         if model.inboxItems.isEmpty {
-            if !model.weChatStatus.isOnline {
+            if !model.hasLoadedInbox {
+                InlineActivity(label: "正在读取收件箱", showsLabel: true)
+            } else if !model.weChatStatus.isOnline {
                 emptyWithSettings("还未连接微信", subtitle: "在设置里扫码登录后，这里会显示发给 ClawBot 的附件。")
             } else if !model.inboxEnabled {
                 emptyWithSettings("收件已暂停", subtitle: "可在「设置 → 收件箱」恢复接收新附件。")
@@ -204,6 +232,7 @@ struct WeChatInboxView: View {
                     .frame(maxHeight: 100)
                 Button {
                     query = ""
+                    appliedQuery = ""
                     category = nil
                     filter = .all
                 } label: {
@@ -304,9 +333,16 @@ struct WeChatInboxView: View {
                 .buttonStyle(PanelActionStyle(role: .warning))
                 .disabled(!model.inboxEnabled || !model.weChatStatus.isOnline)
             } else if model.inboxDownloadingID == item.id {
-                ProgressView()
-                    .controlSize(.mini)
-                    .accessibilityLabel("正在下载")
+                Group {
+                    if let fraction = model.inboxDownloadFraction {
+                        ProgressView(value: fraction)
+                            .progressViewStyle(.linear)
+                            .accessibilityLabel("附件下载进度")
+                    } else {
+                        InlineActivity(label: "正在下载附件")
+                    }
+                }
+                .frame(width: 64, alignment: .trailing)
             }
         }
         .padding(.horizontal, 2)
@@ -346,6 +382,13 @@ struct WeChatInboxView: View {
                     checkGeneration += 1
                 } label: {
                     Label("在 Finder 中显示", systemImage: "folder")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    trashCandidate = item
+                    showsTrashConfirmation = true
+                } label: {
+                    Label("移到废纸篓…", systemImage: "trash")
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -390,12 +433,14 @@ struct WeChatInboxView: View {
     }
 
     private var statusChipKind: StatusChip.Kind {
+        if !model.hasLoadedInbox { return .checking }
         if !model.weChatStatus.isOnline { return .offline }
         if model.inboxEnabled, model.inboxConnectionNotice == nil, model.inboxStoragePause == nil { return .ready }
         return .checking
     }
 
     private var statusChipText: String {
+        if !model.hasLoadedInbox { return "本机收件箱" }
         if !model.weChatStatus.isOnline { return "未登录" }
         if !model.inboxEnabled { return "已暂停" }
         if model.inboxStoragePause != nil { return "存储暂停" }
@@ -415,7 +460,11 @@ struct WeChatInboxView: View {
         } else if !model.inboxEnabled {
             parts.append("已暂停")
         } else if model.inboxDownloadingID == item.id {
-            parts.append("下载中")
+            if let fraction = model.inboxDownloadFraction {
+                parts.append("下载中 \(Int(fraction * 100))%")
+            } else {
+                parts.append("下载中")
+            }
         } else if let attempt = item.retryCount, item.retryAfter != nil {
             parts.append("等待自动重试（\(attempt)/3）")
         } else {

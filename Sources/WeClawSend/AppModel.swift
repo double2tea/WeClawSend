@@ -107,6 +107,8 @@ final class AppModel: ObservableObject {
 
     private let weChatInbox = WeChatInboxStore()
     @Published private(set) var mcpAllowDirectSend = UserDefaults.standard.bool(forKey: AppSettings.mcpAllowDirectSendKey)
+    @Published private(set) var mcpHTTPEnabled = UserDefaults.standard.bool(forKey: AppSettings.mcpHTTPEnabledKey)
+    @Published private(set) var mcpHTTPNotice: String?
     @Published private(set) var mcpInstallNotice: String?
     @Published private(set) var isInstallingMCP = false
     @Published private(set) var inboxEnabled = UserDefaults.standard.bool(forKey: AppSettings.weChatInboxEnabledKey)
@@ -115,10 +117,23 @@ final class AppModel: ObservableObject {
     ) ?? .defaultLimit
     @Published private(set) var inboxStorageStatus: InboxStorageStatus?
     @Published private(set) var inboxStoragePause: String?
-    @Published private(set) var inboxItems: [WeChatInboxItem] = []
+    @Published private(set) var inboxItems: [WeChatInboxItem] = [] {
+        didSet { refreshInboxUnread() }
+    }
+    @Published private(set) var inboxUnreadCount = 0
+    @Published private(set) var inboxPanelVisible = false
+    private var inboxReadState = InboxReadState(viewedIDs: Set(
+        UserDefaults.standard.stringArray(forKey: AppSettings.weChatInboxViewedIDsKey) ?? []
+    ))
     @Published private(set) var inboxConnectionNotice: String?
-    @Published private(set) var inboxDownloadingID: String?
-    @Published var showsInbox = false
+    @Published private(set) var hasLoadedInbox = false
+    @Published private(set) var inboxDownloadFraction: Double?
+    @Published private(set) var inboxDownloadingID: String? {
+        didSet { if inboxDownloadFraction != nil { inboxDownloadFraction = nil } }
+    }
+    @Published var showsInbox = false {
+        didSet { if showsInbox { refreshInboxUnread() } }
+    }
     private var inboxPollTask: Task<Void, Never>?
     private var inboxDownloadTask: Task<Void, Never>?
     private var inboxStorageTask: Task<Void, Never>?
@@ -268,6 +283,7 @@ final class AppModel: ObservableObject {
         observe(runtime)
         observeScheduledSends(runtime)
         if localAPIEnabled {
+            configureMCPHTTP()
             runtime.server.start()
         } else {
             bridgeStatus = .offline
@@ -556,7 +572,7 @@ final class AppModel: ObservableObject {
 
     var menuBarActivity: MenuBarActivity {
         MenuBarActivity.make(
-            sendingProgresses: recentTransfers.filter { $0.status == .sending }.map(\.progress),
+            sendingProgresses: recentTransfers.filter { $0.status == .sending }.map(\.uploadFraction),
             queuedCount: queuedTransferCount,
             scheduledCount: scheduledSendCount
         )
@@ -598,9 +614,11 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(enabled, forKey: AppSettings.localAPIEnabledKey)
         if enabled {
             bridgeStatus = .checking
+            configureMCPHTTP()
             runtime.server.start()
         } else {
             bridgeStatus = .offline
+            runtime.server.setMCPHTTPToken(nil)
             runtime.server.stop()
         }
     }
@@ -1260,19 +1278,21 @@ final class AppModel: ObservableObject {
     func refreshServices() async {
         let snapshot = await runtime.coordinator.snapshot()
         if bridgeStatus.isOnline {
-            bridgeStatus = .online(snapshot.queueDepth == 0 ? nil : "队列 \(snapshot.queueDepth)")
+            let newStatus = ServiceStatus.online(snapshot.queueDepth == 0 ? nil : "队列 \(snapshot.queueDepth)")
+            if bridgeStatus != newStatus { bridgeStatus = newStatus }
         }
 
         do {
             try await runtime.weChat.validateCredentials()
-            weChatStatus = .online(await runtime.weChat.accountID())
+            let newStatus = ServiceStatus.online(await runtime.weChat.accountID())
+            if weChatStatus != newStatus { weChatStatus = newStatus }
             if let account = await runtime.weChat.accountPresenceIdentity() {
                 Task { [reporter = runtime.accountPresenceReporter] in
                     await reporter.reportIfNeeded(userID: account.userID, source: account.source)
                 }
             }
         } catch {
-            weChatStatus = .offline
+            if weChatStatus != .offline { weChatStatus = .offline }
         }
         retryWaitingWatchedFilesIfPossible()
     }
@@ -1337,6 +1357,7 @@ final class AppModel: ObservableObject {
         let previousPoll = inboxPollTask
         let previousDownload = inboxDownloadTask
         inboxItems = weChatInbox.items()
+        hasLoadedInbox = true
         inboxConnectionNotice = nil
         inboxStoragePause = nil
         inboxDownloadingID = nil
@@ -1363,8 +1384,10 @@ final class AppModel: ObservableObject {
         inboxDownloadTask = Task { [weak self, service = runtime.weChat, store = weChatInbox] in
             await previousDownload?.value
             while !Task.isCancelled {
+                guard let generation = self?.inboxStorageGeneration else { return }
                 let entries = await Task.detached(priority: .utility) { store.items() }.value
                 guard !Task.isCancelled else { return }
+                guard generation == self?.inboxStorageGeneration else { continue }
                 if self?.inboxItems != entries { self?.inboxItems = entries }
                 let account = await service.accountID()
                 let now = Date()
@@ -1376,7 +1399,10 @@ final class AppModel: ObservableObject {
                 }
                 self?.inboxDownloadingID = item.id
                 do {
-                    _ = try await store.download(item, limit: self?.inboxFileLimit ?? .defaultLimit)
+                    _ = try await store.download(item, limit: self?.inboxFileLimit ?? .defaultLimit) { [weak self] fraction in
+                        guard !Task.isCancelled, self?.inboxDownloadingID == item.id else { return }
+                        self?.inboxDownloadFraction = fraction
+                    }
                     if !Task.isCancelled { self?.inboxStoragePause = nil }
                 } catch let error as InboxStoragePaths.Failure {
                     guard !Task.isCancelled else { return }
@@ -1410,6 +1436,20 @@ final class AppModel: ObservableObject {
                 self?.inboxDownloadingID = nil
             }
         }
+    }
+
+    func setInboxPanelVisible(_ visible: Bool) {
+        guard inboxPanelVisible != visible else { return }
+        inboxPanelVisible = visible
+        if visible { refreshInboxUnread() }
+    }
+
+    private func refreshInboxUnread() {
+        if inboxPanelVisible, showsInbox, inboxReadState.markViewed(inboxItems) {
+            UserDefaults.standard.set(inboxReadState.viewedIDs.sorted(), forKey: AppSettings.weChatInboxViewedIDsKey)
+        }
+        let count = inboxReadState.unreadCount(inboxItems)
+        if inboxUnreadCount != count { inboxUnreadCount = count }
     }
 
     func missingInboxCopies(in items: [WeChatInboxItem]) async -> Set<String> {
@@ -1473,6 +1513,40 @@ final class AppModel: ObservableObject {
     func revealInboxItem(_ item: WeChatInboxItem) {
         guard let url = inboxFileForAction(item) else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func trashInboxItem(_ item: WeChatInboxItem) {
+        guard hasLoadedScheduledSends else {
+            presentedError = "正在读取待发任务，请稍后再试。"
+            return
+        }
+        // Check references and move in the same main-actor turn so a new local
+        // enqueue or basket edit cannot race between the check and the move.
+        var protectedURLs = fileBaskets.baskets.flatMap(\.urls)
+        protectedURLs += pendingSendSelection?.urls ?? []
+        protectedURLs += pendingEnqueuePaths.keys.map { URL(fileURLWithPath: $0) }
+        protectedURLs += recentTransfers.filter { $0.status == .queued || $0.status == .sending }.map(\.fileURL)
+        for plan in scheduledSends where [.scheduled, .sending, .needsAttention].contains(plan.status) {
+            protectedURLs += plan.remainingItems.map(\.fileURL)
+        }
+
+        do {
+            try weChatInbox.trashAttachment(id: item.id, protectedURLs: protectedURLs)
+            inboxStorageGeneration += 1
+            inboxItems.removeAll { $0.id == item.id }
+            let generation = inboxStorageGeneration
+            let store = weChatInbox
+            let items = inboxItems
+            Task { [weak self] in
+                let storage = await Task.detached(priority: .utility) { store.storageStatus(items: items) }.value
+                if self?.inboxStorageGeneration == generation { self?.inboxStorageStatus = storage }
+            }
+            showTransientNotice("已移到废纸篓")
+        } catch let error as WeChatInboxStore.TrashFailure {
+            presentedError = error.localizedDescription
+        } catch {
+            presentedError = "无法移到废纸篓。本机副本未被永久删除。"
+        }
     }
 
     func addInboxItemToBasket(_ item: WeChatInboxItem) {
@@ -2225,6 +2299,72 @@ final class AppModel: ObservableObject {
         case .streamCreationFailed:
             folderWatchStatusText = "监控启动失败"
             presentedError = "无法启动文件夹监控"
+        }
+    }
+
+    func setMCPHTTPEnabled(_ enabled: Bool) {
+        mcpHTTPEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: AppSettings.mcpHTTPEnabledKey)
+        configureMCPHTTP()
+    }
+
+    private func configureMCPHTTP() {
+        guard mcpHTTPEnabled, localAPIEnabled else {
+            runtime.server.setMCPHTTPToken(nil)
+            mcpHTTPNotice = mcpHTTPEnabled ? "先开启本地接口，HTTP MCP 才会监听。" : nil
+            return
+        }
+        do {
+            runtime.server.setMCPHTTPToken(try MCPHTTPTokenStore.token())
+            mcpHTTPNotice = nil
+        } catch {
+            runtime.server.setMCPHTTPToken(nil)
+            mcpHTTPEnabled = false
+            UserDefaults.standard.set(false, forKey: AppSettings.mcpHTTPEnabledKey)
+            mcpHTTPNotice = error.localizedDescription
+        }
+    }
+
+    func copyMCPHTTPAddress() {
+        let clipboard = NSPasteboard.general
+        clipboard.clearContents()
+        mcpHTTPNotice = clipboard.setString("http://127.0.0.1:\(EmbeddedBridgeServer.port)/mcp", forType: .string)
+            ? "已复制本机地址。" : "无法复制本机地址。"
+    }
+
+    func copyMCPHTTPToken() {
+        guard mcpHTTPEnabled, localAPIEnabled else { return }
+        do {
+            let secret = try MCPHTTPTokenStore.token()
+            runtime.server.setMCPHTTPToken(secret)
+            let clipboard = NSPasteboard.general
+            let item = NSPasteboardItem()
+            item.setString(secret, forType: .string)
+            item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+            item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
+            clipboard.clearContents()
+            guard clipboard.writeObjects([item]) else {
+                mcpHTTPNotice = "无法复制令牌。"
+                return
+            }
+            let count = clipboard.changeCount
+            mcpHTTPNotice = "已复制令牌，45 秒后清除。不要贴到聊天里。"
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(45))
+                if NSPasteboard.general.changeCount == count { NSPasteboard.general.clearContents() }
+            }
+        } catch {
+            mcpHTTPNotice = error.localizedDescription
+        }
+    }
+
+    func rotateMCPHTTPToken() {
+        guard mcpHTTPEnabled, localAPIEnabled else { return }
+        do {
+            runtime.server.setMCPHTTPToken(try MCPHTTPTokenStore.token(rotate: true))
+            mcpHTTPNotice = "旧令牌已失效，请重新复制。"
+        } catch {
+            mcpHTTPNotice = error.localizedDescription
         }
     }
 

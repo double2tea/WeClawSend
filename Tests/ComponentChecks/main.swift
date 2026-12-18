@@ -1039,6 +1039,17 @@ let sendingNotchTransfer = TransferRecord(
     progress: 0.5,
     sentBytes: 5
 )
+var uploadSample = sendingNotchTransfer
+uploadSample.stage = .uploading
+uploadSample.progress = 0.9
+precondition(uploadSample.uploadFraction == 0.5)
+uploadSample.sentBytes = nil
+precondition(uploadSample.uploadFraction == nil)
+uploadSample.sentBytes = 10
+uploadSample.stage = .waitingForContext
+precondition(uploadSample.uploadFraction == nil)
+uploadSample.stage = .sending
+precondition(uploadSample.uploadFraction == nil)
 let queuedNotchTransfer = TransferRecord(
     path: notchSecondURL.path,
     fileName: notchSecondURL.lastPathComponent,
@@ -1063,10 +1074,8 @@ failedNotchTransfer.status = .failed
 failedNotchTransfer.message = "网络失败"
 precondition(notchTracker.state(in: [sendingNotchTransfer, failedNotchTransfer]) == .failure("网络失败"))
 
-precondition(FileBasketCloseAction.resolve(isEmpty: true, keepItemsOnClose: true) == .delete)
-precondition(FileBasketCloseAction.resolve(isEmpty: true, keepItemsOnClose: false) == .delete)
-precondition(FileBasketCloseAction.resolve(isEmpty: false, keepItemsOnClose: false) == .delete)
-precondition(FileBasketCloseAction.resolve(isEmpty: false, keepItemsOnClose: true) == .hide)
+precondition(FileBasketCloseAction.resolve(canDiscardTemporaryBasket: true) == .delete)
+precondition(FileBasketCloseAction.resolve(canDiscardTemporaryBasket: false) == .hide)
 
 let marqueeFirstID = UUID()
 let marqueeSecondID = UUID()
@@ -1472,6 +1481,55 @@ try MainActor.assumeIsolated {
     precondition(customDefaults.data(forKey: AppSettings.fileBasketArchiveKey) == nil)
     customDefaults.removePersistentDomain(forName: customDefaultsName)
 
+    // Only pristine temporary baskets can be discarded, and automatic titles
+    // are opt-out, persist across launches, and never overwrite legacy/manual names.
+    let refSuite = "WeClawSend.BasketRefine.\(UUID())"
+    guard let refDefaults = UserDefaults(suiteName: refSuite) else {
+        preconditionFailure("无法创建文件篮清理测试 UserDefaults")
+    }
+    defer { refDefaults.removePersistentDomain(forName: refSuite) }
+    let refine = FileBasketStore(defaults: refDefaults)
+    let explicit = refine.createBasket()
+    let draft = refine.createBasket(temporary: true)
+    let explicitPin = refine.createBasket(temporary: true)
+    explicitPin.keepAsPersistentBasket()
+    let routedOrVisible = refine.createBasket(temporary: true)
+    let custom = refine.createBasket(temporary: true)
+    custom.setAppearance(color: .purple, backgroundOpacity: 0.9)
+    let sameName = refine.createBasket(temporary: true)
+    _ = sameName.rename(to: sameName.title)
+    let used = refine.createBasket(temporary: true)
+    let media = shelfFile.deletingLastPathComponent().appending(path: "客户混音.mov")
+    try Data([1, 2, 3]).write(to: media)
+    defer { try? FileManager.default.removeItem(at: media) }
+    precondition(used.add(urls: [media]) == 1 && used.title == "客户混音")
+    precondition(!used.isDisposableEmpty)
+    used.clear()
+    let remaining = refine.disposableBasketIDs(excluding: [routedOrVisible.id])
+    precondition(remaining == [draft.id])
+    precondition(refine.basket(id: explicit.id) != nil)
+    refine.removeBaskets(ids: remaining)
+    precondition(FileManager.default.fileExists(atPath: media.path))
+
+    let restoredRefine = FileBasketStore(defaults: refDefaults)
+    let restoredUsed = restoredRefine.basket(id: used.id)!
+    precondition(restoredUsed.title == "客户混音" && !restoredUsed.isDisposableEmpty)
+    precondition(restoredUsed.add(urls: [shelfDirectory]) == 1 && restoredUsed.title == "客户混音")
+    let manuallyNamed = restoredRefine.createBasket()
+    _ = manuallyNamed.rename(to: "手动名称")
+    precondition(manuallyNamed.add(urls: [media]) == 1 && manuallyNamed.title == "手动名称")
+    let titledDirectory = shelfDirectory.appending(path: "交付文件夹")
+    try FileManager.default.createDirectory(at: titledDirectory, withIntermediateDirectories: true)
+    let folderNamed = restoredRefine.createBasket()
+    precondition(folderNamed.add(urls: [titledDirectory]) == 1 && folderNamed.title == "交付文件夹")
+    let multi = restoredRefine.createBasket()
+    let multiName = multi.title
+    precondition(multi.add(urls: [media, shelfDirectory]) == 2 && multi.title == multiName)
+    refDefaults.set(false, forKey: AppSettings.shelfAutoNameKey)
+    let optedOut = restoredRefine.createBasket()
+    let optedOutName = optedOut.title
+    precondition(optedOut.add(urls: [media]) == 1 && optedOut.title == optedOutName)
+
     let legacyArchiveDefaultsName = "WeClawSend.FileBasketArchive.Legacy.\(UUID())"
     guard let legacyArchiveDefaults = UserDefaults(suiteName: legacyArchiveDefaultsName) else {
         preconditionFailure("无法创建旧版文件篮测试 UserDefaults")
@@ -1500,6 +1558,10 @@ try MainActor.assumeIsolated {
     precondition(legacyArchiveStore.baskets.count == 1)
     precondition(legacyArchiveStore.baskets[0].color == .graphite)
     precondition(legacyArchiveStore.baskets[0].backgroundOpacity == 0.9)
+    legacyArchiveStore.baskets[0].clear()
+    precondition(legacyArchiveStore.disposableBasketIDs().isEmpty)
+    precondition(legacyArchiveStore.baskets[0].add(urls: [shelfDirectory]) == 1)
+    precondition(legacyArchiveStore.baskets[0].title == "旧版文件篮")
     legacyArchiveDefaults.removePersistentDomain(forName: legacyArchiveDefaultsName)
 
     try FileManager.default.removeItem(at: shelfFile)
@@ -2196,6 +2258,42 @@ do {
     try FileManager.default.removeItem(at: file)
     try inboxCheck.write(inboxSameName[1])
 }
+// Inbox trash only moves the payload; deduplication survives and failed or
+// interrupted operations never make a still-existing original disappear.
+do {
+    var sample = inboxSameName[1]
+    sample.saved = true
+    let file = inboxCheck.fileURL(sample)
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("disposable fixture".utf8).write(to: file)
+    try inboxCheck.write(sample)
+    for reference in [file, file.deletingLastPathComponent()] {
+        do {
+            try inboxCheck.trashAttachment(id: sample.id, protectedURLs: [reference]) { _ in
+                preconditionFailure("Protected payload was passed to the trash mover")
+            }
+            preconditionFailure("Expected a reference to block trash")
+        } catch WeChatInboxStore.TrashFailure.inUse {}
+    }
+    do {
+        try inboxCheck.trashAttachment(id: sample.id, protectedURLs: []) { _ in
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        preconditionFailure("A failed trash operation must surface an error")
+    } catch let error as CocoaError { precondition(error.code == .fileWriteNoPermission) }
+    precondition(inboxCheck.items().contains(sample))
+    let simulatedTrash = inboxCheckRoot.appending(path: "disposable-trash-copy")
+    try inboxCheck.trashAttachment(id: sample.id, protectedURLs: []) {
+        try FileManager.default.moveItem(at: $0, to: simulatedTrash)
+    }
+    precondition(inboxCheck.item(id: sample.id)?.trashedAt != nil)
+    precondition(!inboxCheck.items().contains { $0.id == sample.id })
+    precondition(FileManager.default.fileExists(atPath: simulatedTrash.path))
+    try FileManager.default.moveItem(at: simulatedTrash, to: file)
+    precondition(inboxCheck.items().contains { $0.id == sample.id })
+    try FileManager.default.removeItem(at: file)
+    try inboxCheck.write(inboxSameName[1])
+}
 precondition(InboxFileLimit.defaultLimit.bytes == 512 * 1024 * 1024)
 precondition(InboxFileLimit.mib1024.bytes == 1024 * 1024 * 1024)
 precondition(InboxFileLimit(rawValue: 4096) == nil)
@@ -2251,6 +2349,22 @@ let inboxDays = WeChatInboxDay.groups([
 precondition(inboxDays.count == 2)
 precondition(inboxDays.map { $0.title(now: inboxToday, calendar: inboxCalendar) } == ["今天", "昨天"])
 precondition(inboxDays[0].items.map(\.id) == ["later", "earlier"])
+// Existing inbox rows are quiet on upgrade; an out-of-order attachment
+// remains unread after restart and retry identity is stable.
+do {
+    var legacy = makeInboxDayItem("legacy", .now)
+    var staged = makeInboxDayItem("new", .distantPast)
+    staged.announcesArrival = true
+    var state = InboxReadState()
+    precondition(state.unreadCount([legacy, staged]) == 1)
+    precondition(state.markViewed([legacy, staged]))
+    var relaunched = InboxReadState(viewedIDs: state.viewedIDs)
+    staged.failure = "temporary test error"
+    precondition(relaunched.unreadCount([staged]) == 0)
+    precondition(!relaunched.markViewed([staged]))
+    legacy.announcesArrival = true
+    precondition(relaunched.unreadCount([legacy, staged]) == 1)
+}
 let inboxBadHost = InboundAttachment.Reference(
     fullURL: "https://cdn.weixin.qq.com.example.org/file", query: "unused", key: nil
 )
@@ -3782,6 +3896,17 @@ do {
                   .transfer(earlyQueue.id), .transfer(lateQueue.id), .plan(earlyPlan.id), .plan(scheduledPlan.id)])
     precondition(queue.rows(in: .sending).map(\.id) == [.transfer(uploading.id)])
     precondition(queue.rows(in: .history).map(\.id) == [.transfer(cancelled.id)])
+    let failedEntries = queue.listEntries(for: .failed)
+    precondition(failedEntries.map(\.id) == [.header(.failed), .row(.transfer(lastFailure.id)),
+                                             .row(.transfer(oldFailure.id)), .row(.plan(attention.id))])
+    precondition(queue.listEntries(for: .all).count == queue.count(for: .all) + 4)
+    precondition(Set(queue.listEntries(for: .all).map(\.id)).count == 15)
+    let visibleDividers = failedEntries.compactMap { entry -> Bool? in
+        guard case let .row(_, showsDivider) = entry else { return nil }
+        return showsDivider
+    }
+    precondition(visibleDividers == [true, true, false])
+    precondition(TransferQueuePresentation(transfers: [cancelled], plans: []).listEntries(for: .failed).isEmpty)
     let cancellations = (0..<30).map { record(.failed, Double($0), message: "已取消") }
     let history = TransferRecord.retainedHistory(cancellations + records, limitPerOutcome: 20)
     precondition(history.count == 22)
@@ -4118,15 +4243,26 @@ let apiResult = ResultBox()
 let apiFinished = DispatchSemaphore(value: 0)
 let apiPort = UInt16(30_000 + ProcessInfo.processInfo.processIdentifier % 10_000)
 let apiBasketID = UUID()
+let apiInboxRoot = apiDirectory.appendingPathComponent("fixture-inbox").resolvingSymlinksInPath()
+let apiInboxID = String(repeating: "a", count: 64)
+let apiInboxFolder = apiInboxRoot.appendingPathComponent(apiInboxID)
+let apiInboxAttachment = apiInboxFolder.appendingPathComponent("Files/sample.wav")
+try FileManager.default.createDirectory(at: apiInboxAttachment.deletingLastPathComponent(), withIntermediateDirectories: true)
+try Data("disposable fixture".utf8).write(to: apiInboxAttachment)
+try JSONSerialization.data(withJSONObject: [
+    "id": apiInboxID, "saved": true, "name": "sample.wav", "kind": 4, "date": 100,
+    "reference": ["key": "must-not-be-exposed"]
+]).write(to: apiInboxFolder.appendingPathComponent("item.json"))
 Task {
     let server = EmbeddedBridgeServer(
         coordinator: SendCoordinator(
             weChat: WeChatService(),
             scheduledStoreURL: apiDirectory.appendingPathComponent("plans.json")
         ),
-        port: apiPort
+        port: apiPort, mcpInboxRoot: apiInboxRoot
     )
     server.setSendHandler { request in
+        if request.mcpMode == .direct { throw BackendError.rejected("MCP 直发已关闭") }
         if request.fileName == "conflict.txt" {
             throw FileIntakeConflictError(existingSource: .folderWatch)
         }
@@ -4198,12 +4334,123 @@ Task {
         let conflictObject = try JSONSerialization.jsonObject(with: conflictData) as! [String: Any]
         precondition(conflictObject["ok"] as? Bool == false)
         precondition((conflictObject["error"] as? String)?.contains("文件夹监控") == true)
+
+        // Real loopback requests use an isolated server, an isolated inbox, and a fake send handler.
+        let address = URL(string: "http://127.0.0.1:\(apiPort)/mcp")!
+        let token = String(repeating: "t", count: 64)
+        let protocolVersion = "2025-11-25"
+        func request(_ message: [String: Any]? = nil, method: String = "POST",
+                     credential: String? = nil, sessionID: String? = nil,
+                     origin: String? = nil, version: String? = nil) async throws -> (HTTPURLResponse, Data) {
+            var request = URLRequest(url: address, timeoutInterval: 2)
+            request.httpMethod = method
+            request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if let credential { request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization") }
+            if let sessionID { request.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id") }
+            if let origin { request.setValue(origin, forHTTPHeaderField: "Origin") }
+            if let version { request.setValue(version, forHTTPHeaderField: "Mcp-Protocol-Version") }
+            if let message { request.httpBody = try JSONSerialization.data(withJSONObject: message) }
+            let (data, response) = try await session.data(for: request)
+            return (response as! HTTPURLResponse, data)
+        }
+        let hello: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [
+            "protocolVersion": protocolVersion, "capabilities": [:], "clientInfo": ["name": "fixture", "version": "1"]
+        ]]
+        let off = try await request(hello, credential: token)
+        precondition(off.0.statusCode == 404)
+        server.setMCPHTTPToken(token)
+        let missing = try await request(hello)
+        let wrong = try await request(hello, credential: String(repeating: "b", count: 64))
+        let foreign = try await request(hello, credential: token, origin: "https://untrusted.example")
+        let opaque = try await request(hello, credential: token, origin: "null")
+        precondition(missing.0.statusCode == 401 && wrong.0.statusCode == 401)
+        precondition(foreign.0.statusCode == 403 && opaque.0.statusCode == 403)
+        let opened = try await request(hello, credential: token)
+        precondition(opened.0.statusCode == 200)
+        precondition(opened.0.value(forHTTPHeaderField: "Cache-Control") == "no-store")
+        let sid = opened.0.value(forHTTPHeaderField: "Mcp-Session-Id")!
+        let tools: [String: Any] = ["jsonrpc": "2.0", "id": 2, "method": "tools/list"]
+        let tooSoon = try await request(tools, credential: token, sessionID: sid, version: protocolVersion)
+        precondition(tooSoon.0.statusCode == 400)
+        let ready = try await request(["jsonrpc": "2.0", "method": "notifications/initialized"],
+                                      credential: token, sessionID: sid, version: protocolVersion)
+        precondition(ready.0.statusCode == 202 && ready.1.isEmpty)
+        let listed = try await request(tools, credential: token, sessionID: sid, version: protocolVersion)
+        precondition(listed.0.statusCode == 200 && String(decoding: listed.1, as: UTF8.self).contains("weclaw_receive"))
+        let unsupported = try await request(tools, credential: token, sessionID: sid, version: "9999-01-01")
+        precondition(unsupported.0.statusCode == 400)
+        func tool(_ name: String, _ args: [String: Any] = [:]) async throws -> (HTTPURLResponse, Data) {
+            try await request(["jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                               "params": ["name": name, "arguments": args]],
+                              credential: token, sessionID: sid, version: protocolVersion)
+        }
+        let status = try await tool("weclaw_status")
+        precondition(status.0.statusCode == 200 && String(decoding: status.1, as: UTF8.self).contains("wechat_connected"))
+        let inbox = try await tool("weclaw_inbox_list")
+        let inboxText = String(decoding: inbox.1, as: UTF8.self)
+        precondition(inbox.0.statusCode == 200 && inboxText.contains("sample.wav") && !inboxText.contains("must-not-be-exposed"))
+        let received = try await tool("weclaw_receive", ["id": apiInboxID])
+        precondition(received.0.statusCode == 200 && String(decoding: received.1, as: UTF8.self).contains("local_path"))
+        let queued = try await tool("weclaw_send", ["file_path": apiFile.path])
+        precondition(queued.0.statusCode == 200 && String(decoding: queued.1, as: UTF8.self).contains("added_to_basket"))
+        let rejected = try await tool("weclaw_send", ["file_path": apiFile.path, "mode": "direct"])
+        precondition(String(decoding: rejected.1, as: UTF8.self).contains("直发已关闭"))
+        let stream = try await request(method: "GET", credential: token, sessionID: sid, version: protocolVersion)
+        precondition(stream.0.statusCode == 405)
+        let closed = try await request(method: "DELETE", credential: token, sessionID: sid, version: protocolVersion)
+        precondition(closed.0.statusCode == 204)
+        let expired = try await request(tools, credential: token, sessionID: sid, version: protocolVersion)
+        precondition(expired.0.statusCode == 404)
+        if let python = ProcessInfo.processInfo.environment["WECLAW_MCP_HTTP_SDK_PYTHON"] {
+            let client = Process()
+            client.executableURL = URL(fileURLWithPath: python)
+            client.environment = [
+                "PATH": "/usr/bin:/bin",
+                "NO_PROXY": "127.0.0.1,localhost",
+                "WECLAW_FIXTURE_MCP_TOKEN": token
+            ]
+            client.arguments = ["-c", """
+            import asyncio, os, sys
+            from mcp import ClientSession
+            from mcp.client.streamable_http import streamablehttp_client
+            async def check():
+                headers = {"Authorization": "Bearer " + os.environ["WECLAW_FIXTURE_MCP_TOKEN"]}
+                async with streamablehttp_client(sys.argv[1], headers=headers, timeout=2) as (r, w, session):
+                    async with ClientSession(r, w) as client:
+                        info = await client.initialize()
+                        assert info.protocolVersion == "2025-11-25"
+                        tools = await client.list_tools()
+                        assert len(tools.tools) == 4 and session()
+                        status = await client.call_tool("weclaw_status", {})
+                        assert not status.isError, status
+            asyncio.run(check())
+            print("Official Python SDK successfully connected and called a tool")
+            """, address.absoluteString]
+            try client.run()
+            client.waitUntilExit()
+            precondition(client.terminationStatus == 0)
+        }
+        server.setMCPHTTPToken(String(repeating: "r", count: 64))
+        let revoked = try await request(hello, credential: token)
+        precondition(revoked.0.statusCode == 401)
+        let policyCheck = MCPHTTPServer()
+        policyCheck.setToken(token)
+        let hostileHost = await policyCheck.handle(method: "POST",
+            headers: ["host": ["untrusted.example:\(apiPort)"], "authorization": ["Bearer " + token]],
+            body: Data(), port: apiPort,
+            coordinator: SendCoordinator(weChat: WeChatService(),
+                scheduledStoreURL: apiDirectory.appendingPathComponent("policy-plans.json")),
+            sendHandler: nil)
+        precondition(hostileHost.status == 403)
+        print("Local Streamable HTTP MCP checks passed (auth, origin, sessions, tools and direct-send policy)")
+
     } catch {
         apiResult.error = error
     }
     apiFinished.signal()
 }
-precondition(apiFinished.wait(timeout: .now() + 8) == .success)
+precondition(apiFinished.wait(timeout: .now() + 22) == .success)
 if let error = apiResult.error { throw error }
 
 // The status item must open on the initial press, even without a delivered mouseUp.

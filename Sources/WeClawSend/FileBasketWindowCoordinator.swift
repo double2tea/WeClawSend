@@ -35,7 +35,7 @@ final class FileBasketWindowCoordinator {
         cascades: Bool,
         appearance: ShelfWindowAppearance
     ) -> UUID {
-        let basket = model.fileBaskets.createBasket()
+        let basket = model.fileBaskets.createBasket(temporary: appearance == .shake)
         let cascadeIndex = cascades ? (model.fileBaskets.baskets.count - 1) % 6 : 0
         let cascadedPoint = point.map {
             CGPoint(
@@ -71,18 +71,17 @@ final class FileBasketWindowCoordinator {
         let visibleIDs = Set(controllers.compactMap { id, controller in
             controller.isVisible ? id : nil
         })
-        let targetIDs = Set(model.folderWatchStore.rules.flatMap { rule in
-            rule.routes.compactMap(\.basketID)
-        })
-        let ids = model.fileBaskets.baskets.compactMap { basket in
-            basket.items.isEmpty && !visibleIDs.contains(basket.id)
-                && !targetIDs.contains(basket.id) ? basket.id : nil
-        }
+        let ids = model.fileBaskets.disposableBasketIDs(excluding: visibleIDs.union(routedBasketIDs))
         guard !ids.isEmpty else { return }
         for id in ids {
             discardController(id: id)
         }
-        model.removeFileBaskets(ids: ids)
+        // Pristine drafts carry no files. Do not use the file-cleanup deletion path.
+        model.fileBaskets.removeBaskets(ids: ids)
+    }
+
+    private var routedBasketIDs: Set<UUID> {
+        Set(model.folderWatchStore.rules.flatMap { rule in rule.routes.compactMap(\.basketID) })
     }
 
     func showAll() {
@@ -119,15 +118,14 @@ final class FileBasketWindowCoordinator {
     private func completeClose(id: UUID) {
         guard let basket = model.fileBaskets.basket(id: id) else { return }
         switch FileBasketCloseAction.resolve(
-            isEmpty: basket.items.isEmpty,
-            keepItemsOnClose: model.shelfKeepItemsOnClose
+            canDiscardTemporaryBasket: basket.isDisposableEmpty && !routedBasketIDs.contains(id)
         ) {
         case .hide:
             Self.logger.info("文件篮关闭完成：隐藏")
             controllers[id]?.hide()
         case .delete:
             Self.logger.info("文件篮关闭完成：删除")
-            delete(id: id)
+            discardTemporaryBasketIfSafe(id: id)
         }
     }
 
@@ -142,20 +140,36 @@ final class FileBasketWindowCoordinator {
 
     func discardEmptyShakeBasket(id: UUID, toward point: CGPoint) {
         guard controllers[id]?.containsScreenPoint(point) == true else {
-            discardEmptyShakeBasketNow(id: id)
+            dismissShakeDraftIfSafe(id: id)
             return
         }
-        // 鼠标松开监听早于 SwiftUI dropDestination 提交；等落点回调写入模型后再判断。
+        // Mouse-up precedes delivery by SwiftUI. Give a valid drop time to arrive.
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
-            self?.discardEmptyShakeBasketNow(id: id)
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            self?.dismissShakeDraftIfSafe(id: id)
         }
     }
 
-    private func discardEmptyShakeBasketNow(id: UUID) {
-        guard model.fileBaskets.basket(id: id)?.items.isEmpty == true else { return }
-        delete(id: id, dismissal: .shake)
+    private func dismissShakeDraftIfSafe(id: UUID) {
+        guard canDiscardTemporaryBasket(id: id) else { return }
+        guard let controller = controllers[id], controller.isVisible else {
+            discardTemporaryBasketIfSafe(id: id)
+            return
+        }
+        controller.dismiss(style: .shake) { [weak self] in
+            self?.discardTemporaryBasketIfSafe(id: id)
+        }
+    }
+
+    private func canDiscardTemporaryBasket(id: UUID) -> Bool {
+        model.fileBaskets.basket(id: id)?.isDisposableEmpty == true && !routedBasketIDs.contains(id)
+    }
+
+    private func discardTemporaryBasketIfSafe(id: UUID) {
+        // A late drop or user action during dismissal can still save the basket.
+        guard canDiscardTemporaryBasket(id: id) else { return }
+        discardController(id: id)
+        model.fileBaskets.removeBasket(id: id)
     }
 
     private func delete(

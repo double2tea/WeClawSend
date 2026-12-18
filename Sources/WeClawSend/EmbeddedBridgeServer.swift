@@ -112,14 +112,16 @@ final class EmbeddedBridgeServer: @unchecked Sendable {
 
     private let coordinator: SendCoordinator
     private let configuredPort: UInt16
+    private let mcpHTTP: MCPHTTPServer
     private let queue = DispatchQueue(label: "com.chacha.WeClawSend.bridge")
     private let stateContinuation: AsyncStream<EmbeddedServerState>.Continuation
     private let sendHandlerLock = NSLock()
     private var sendHandler: LocalAPISendHandler?
     private var listener: NWListener?
 
-    init(coordinator: SendCoordinator, port: UInt16 = EmbeddedBridgeServer.port) {
+    init(coordinator: SendCoordinator, port: UInt16 = EmbeddedBridgeServer.port, mcpInboxRoot: URL? = nil) {
         self.coordinator = coordinator
+        mcpHTTP = MCPHTTPServer(inboxRoot: mcpInboxRoot)
         configuredPort = port
         let statePair = AsyncStream<EmbeddedServerState>.makeStream()
         states = statePair.stream
@@ -168,7 +170,9 @@ final class EmbeddedBridgeServer: @unchecked Sendable {
                     HTTPConnectionHandler(
                         connection: connection,
                         coordinator: self.coordinator,
-                        sendHandler: self.currentSendHandler()
+                        sendHandler: self.currentSendHandler(),
+                        mcpHTTP: self.mcpHTTP,
+                        port: self.configuredPort
                     ).start(on: self.queue)
                 }
                 listener.start(queue: self.queue)
@@ -194,6 +198,8 @@ final class EmbeddedBridgeServer: @unchecked Sendable {
         }
     }
 
+    func setMCPHTTPToken(_ token: String?) { mcpHTTP.setToken(token) }
+
     private func currentSendHandler() -> LocalAPISendHandler? {
         sendHandlerLock.withLock { sendHandler }
     }
@@ -216,6 +222,7 @@ final class EmbeddedBridgeServer: @unchecked Sendable {
 private struct HTTPRequest: Sendable {
     let method: String
     let path: String
+    let headers: [String: [String]]
     let body: Data
 }
 
@@ -255,24 +262,31 @@ private final class HTTPConnectionHandler: @unchecked Sendable {
     private let connection: NWConnection
     private let coordinator: SendCoordinator
     private let sendHandler: LocalAPISendHandler?
+    private let mcpHTTP: MCPHTTPServer
+    private let port: UInt16
+    private var isMCPConnection = false
     private var buffer = Data()
     private var requestTask: Task<Void, Never>?
 
     init(
         connection: NWConnection,
         coordinator: SendCoordinator,
-        sendHandler: LocalAPISendHandler?
+        sendHandler: LocalAPISendHandler?,
+        mcpHTTP: MCPHTTPServer,
+        port: UInt16
     ) {
         self.connection = connection
         self.coordinator = coordinator
         self.sendHandler = sendHandler
+        self.mcpHTTP = mcpHTTP
+        self.port = port
     }
 
     func start(on queue: DispatchQueue) {
         connection.stateUpdateHandler = { [weak self] state in
             switch state {
             case .failed, .cancelled:
-                self?.requestTask?.cancel()
+                if self?.isMCPConnection == false { self?.requestTask?.cancel() }
             default:
                 break
             }
@@ -291,8 +305,10 @@ private final class HTTPConnectionHandler: @unchecked Sendable {
                 return
             }
             if let request = parseRequest() {
+                isMCPConnection = request.path == "/mcp"
                 route(request)
-                monitorDisconnect()
+                // MCP client disconnects do not mean cancellation of an accepted call.
+                if !isMCPConnection { monitorDisconnect() }
                 return
             }
             if isComplete || error != nil {
@@ -330,6 +346,33 @@ private final class HTTPConnectionHandler: @unchecked Sendable {
             return nil
         }
 
+        var requestHeaders: [String: [String]] = [:]
+        if requestParts[1] == "/mcp" {
+            guard headerData.count <= 16_384 else {
+                sendError(status: 413, message: "headers too large")
+                return nil
+            }
+            for line in lines.dropFirst() {
+                let pair = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+                guard pair.count == 2, !pair[0].isEmpty, pair[0].utf8.allSatisfy({
+                    (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45
+                }) else {
+                    sendError(status: 400, message: "invalid headers")
+                    return nil
+                }
+                let value = pair[1].trimmingCharacters(in: .whitespaces)
+                guard !value.utf8.contains(where: { $0 < 32 && $0 != 9 || $0 == 127 }) else {
+                    sendError(status: 400, message: "invalid header value")
+                    return nil
+                }
+                requestHeaders[pair[0].lowercased(), default: []].append(value)
+            }
+            if (requestHeaders["content-length"]?.count ?? 0) > 1 || requestHeaders["transfer-encoding"] != nil {
+                sendError(status: 400, message: "invalid message framing")
+                return nil
+            }
+        }
+
         let contentLength: Int
         if let line = lines.dropFirst().first(where: {
             $0.lowercased().hasPrefix("content-length:")
@@ -351,10 +394,25 @@ private final class HTTPConnectionHandler: @unchecked Sendable {
         let bodyStart = headerRange.upperBound
         guard buffer.count >= bodyStart + contentLength else { return nil }
         let body = buffer.subdata(in: bodyStart..<(bodyStart + contentLength))
-        return HTTPRequest(method: requestParts[0], path: requestParts[1], body: body)
+        return HTTPRequest(method: requestParts[0], path: requestParts[1], headers: requestHeaders, body: body)
     }
 
     private func route(_ request: HTTPRequest) {
+        if request.path == "/mcp" {
+            requestTask = Task { [self] in
+                let response = await mcpHTTP.handle(
+                    method: request.method, headers: request.headers, body: request.body,
+                    port: port, coordinator: coordinator, sendHandler: sendHandler
+                )
+                var fields = response.headers
+                fields["Cache-Control"] = "no-store"
+                fields["X-Content-Type-Options"] = "nosniff"
+                if response.status != 204 { fields["Content-Length"] = String(response.body.count) }
+                let header = responseHeader(status: response.status, fields: fields)
+                connection.send(content: header + response.body, completion: .contentProcessed { [self] _ in connection.cancel() })
+            }
+            return
+        }
         if request.method == "GET", request.path == "/health" {
             requestTask = Task { [self] in
                 let snapshot = await coordinator.snapshot()
@@ -613,10 +671,16 @@ private func reasonPhrase(_ status: Int) -> String {
     case 200: "OK"
     case 201: "Created"
     case 202: "Accepted"
+    case 204: "No Content"
     case 400: "Bad Request"
+    case 401: "Unauthorized"
+    case 403: "Forbidden"
     case 404: "Not Found"
+    case 405: "Method Not Allowed"
+    case 406: "Not Acceptable"
     case 409: "Conflict"
     case 413: "Payload Too Large"
+    case 415: "Unsupported Media Type"
     case 503: "Service Unavailable"
     default: "Internal Server Error"
     }

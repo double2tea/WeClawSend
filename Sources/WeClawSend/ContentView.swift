@@ -23,7 +23,6 @@ struct ContentView: View {
     let chooseFilesForTiming: () -> Void
     let fileBasketCommands: FileBasketCommands
     @State private var isDropHovered = false
-    @State private var hoveredTransferID: UUID?
     @State private var isDataSafetyHovered = false
     @State private var pendingBasketDeletion: FileBasketDeletionRequest?
     @State private var pendingTransferDeletionID: UUID?
@@ -45,13 +44,20 @@ struct ContentView: View {
         self.fileBasketCommands = fileBasketCommands
     }
 
+    private enum Destination { case send, inbox, settings }
+
+    private var destination: Destination {
+        model.showsInbox ? .inbox : model.showsServices ? .settings : .send
+    }
+
     var body: some View {
-        Group {
-            if model.showsInbox {
-                WeChatInboxView(model: model)
-            } else if model.showsServices {
-                ServicesView(model: model)
-            } else {
+        ZStack {
+            switch destination {
+            case .inbox:
+                WeChatInboxView(model: model).transition(.opacity)
+            case .settings:
+                ServicesView(model: model).transition(.opacity)
+            case .send:
                 sendView
                     .overlay {
                         if let selection = model.pendingSendSelection {
@@ -59,11 +65,12 @@ struct ContentView: View {
                         }
                     }
                     .animation(reduceMotion ? nil : Brand.Motion.page, value: model.pendingSendSelection)
+                    .transition(.opacity)
             }
         }
-        .frame(width: model.showsServices && !model.showsInbox ? Brand.settingsWidth : Brand.panelWidth,
-               height: Brand.panelHeight)
-        .background(Brand.panelSurface)
+        .animation(reduceMotion ? nil : Brand.Motion.page, value: destination)
+        .frame(width: Brand.panelWidth, height: Brand.panelHeight)
+        .background(Brand.popoverSurface)
         .overlay(alignment: .top) {
             if let notice = model.transientNotice {
                 Label(notice, systemImage: "bell.fill")
@@ -92,8 +99,8 @@ struct ContentView: View {
                 .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.transientNotice)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.appUpdateNotice)
+        .animation(reduceMotion ? nil : Brand.Motion.hover, value: model.transientNotice)
+        .animation(reduceMotion ? nil : Brand.Motion.hover, value: model.appUpdateNotice)
         .alert(
             Brand.name,
             isPresented: Binding(
@@ -165,11 +172,7 @@ struct ContentView: View {
                     .stroke(Brand.hairline, lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
-            .transition(
-                reduceMotion
-                    ? .opacity
-                    : .opacity.combined(with: .scale(scale: 0.96, anchor: .center))
-            )
+            .transition(.opacity)
         }
     }
 
@@ -178,9 +181,20 @@ struct ContentView: View {
         return VStack(spacing: 0) {
             header
             Divider()
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 dropZone
+                Rectangle().fill(Brand.hairline)
+                    .frame(width: 1, height: 26)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
                 scheduleEntry
+                    .padding(.horizontal, 5)
+            }
+            .background(Brand.surface, in: RoundedRectangle(cornerRadius: Brand.radiusCard))
+            .overlay {
+                RoundedRectangle(cornerRadius: Brand.radiusCard)
+                    .strokeBorder(Brand.hairline, lineWidth: 1)
+                    .allowsHitTesting(false)
             }
             .padding(.horizontal, Brand.pageInset)
             .padding(.top, 12)
@@ -204,8 +218,8 @@ struct ContentView: View {
     // MARK: - Header（仅一处小 Logo）
 
     private var header: some View {
-        HStack(spacing: 10) {
-            BrandMark(size: 31, cornerRadius: 8)
+        HStack(spacing: 8) {
+            BrandMark(size: 21, cornerRadius: 5)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(Brand.name)
@@ -224,20 +238,24 @@ struct ContentView: View {
                     model.queueSelection = nil
                     model.showsInbox = true
                 } label: {
-                    Label("收件箱", systemImage: "tray")
+                    toolbarIcon("tray")
                         .overlay(alignment: .topTrailing) {
-                            if let indicatorColor = inboxIndicatorColor {
+                            if model.inboxUnreadCount > 0 {
+                                InboxArrivalDot(animates: model.inboxPanelVisible && !reduceMotion)
+                                    .offset(x: 0, y: 0)
+                            } else if let indicatorColor = inboxIndicatorColor {
                                 Circle()
                                     .fill(indicatorColor)
                                     .frame(width: 6, height: 6)
-                                    .offset(x: 4, y: -2)
+                                    .offset(x: -2, y: 2)
+                                    .accessibilityHidden(true)
                             }
                         }
                 }
-                .buttonStyle(PanelActionStyle(role: .tonal))
-                .help(model.inboxStorageNotice ?? "微信收件箱")
+                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+                .help(inboxAccessibilityStatus.isEmpty ? "微信收件箱" : "微信收件箱 · " + inboxAccessibilityStatus)
                 .accessibilityLabel("微信收件箱")
-                .accessibilityValue(model.inboxStorageNotice ?? (inboxIndicatorColor != nil ? "有附件下载失败" : ""))
+                .accessibilityValue(inboxAccessibilityStatus)
                 if model.shelfEnabled {
                     Menu {
                         if fileBaskets.baskets.isEmpty {
@@ -338,7 +356,7 @@ struct ContentView: View {
                     model.queueHoverSelection = nil
                     model.openSettings()
                 } label: {
-                    toolbarIcon("ellipsis")
+                    toolbarIcon("gearshape")
                         .overlay(alignment: .topTrailing) {
                             if model.hasAppUpdate {
                                 Circle()
@@ -350,7 +368,11 @@ struct ContentView: View {
                 }
                 .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
                 .help("设置")
+                .accessibilityLabel("设置")
+                .keyboardShortcut(",", modifiers: .command)
+                PanelMoreMenu(model: model)
             }
+            .fixedSize()
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
             .background(Brand.surface, in: RoundedRectangle(cornerRadius: 9))
@@ -424,6 +446,14 @@ struct ContentView: View {
         return model.isReady ? Brand.success : Brand.danger
     }
 
+    private var inboxAccessibilityStatus: String {
+        var info: [String] = []
+        if model.inboxUnreadCount > 0 { info.append("\(model.inboxUnreadCount) 个未查看附件") }
+        if let notice = model.inboxStorageNotice { info.append(notice) }
+        if model.inboxItems.contains(where: { $0.failure != nil }) { info.append("有附件下载失败") }
+        return info.joined(separator: " · ")
+    }
+
     private var inboxIndicatorColor: Color? {
         if model.inboxItems.contains(where: { $0.failure != nil }) { return Brand.danger }
         if model.inboxStorageNotice != nil { return Brand.warning }
@@ -434,12 +464,12 @@ struct ContentView: View {
 
     private var dropZone: some View {
         Button(action: selectFilesFromDropZone) {
-            HStack(spacing: 11) {
+            HStack(spacing: 9) {
                 Image(systemName: dropZoneSymbol)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Brand.panelSurface)
-                    .frame(width: 36, height: 36)
-                    .background(Brand.accent, in: RoundedRectangle(cornerRadius: 9))
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(model.isDropTargeted ? Color.primary : Color.secondary)
+                    .frame(width: 21)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(dropZoneTitle)
                         .font(.system(size: 14, weight: .semibold))
@@ -449,33 +479,30 @@ struct ContentView: View {
                         .lineLimit(2)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity)
-            .frame(height: 68)
+            .frame(maxWidth: .infinity, minHeight: 56)
             .background(
                 RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous)
-                    .fill(dropZoneBackground)
+                    .fill(dropZoneIsHighlighted ? Brand.surfaceElevated : .clear)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous)
                     .strokeBorder(
-                        dropZoneBorder,
+                        model.isDropTargeted ? Brand.accent.opacity(0.55) : .clear,
                         style: StrokeStyle(
                             lineWidth: dropZoneIsHighlighted ? 1.25 : 1,
                             dash: model.isDropTargeted ? [4, 3] : []
                         )
                     )
+                    .allowsHitTesting(false)
             }
         }
         .buttonStyle(.plain)
         .contentShape(RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous))
         .onHover { isDropHovered = $0 }
         .accessibilityLabel(dropZoneAccessibilityLabel)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.18, extraBounce: 0), value: dropZoneIsHighlighted)
+        .animation(reduceMotion ? nil : Brand.Motion.page, value: dropZoneIsHighlighted)
         .dropDestination(for: URL.self) { urls, _ in
             model.send(urls: urls)
         } isTargeted: { isTargeted in
@@ -485,22 +512,11 @@ struct ContentView: View {
 
     private var scheduleEntry: some View {
         Button(action: chooseFilesForTiming) {
-            VStack(spacing: 4) {
-                Image(systemName: "clock")
-                    .font(.system(size: 14, weight: .medium))
-                Text("定时发送")
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .frame(width: 69, height: 68)
-            .background(Brand.surface, in: RoundedRectangle(cornerRadius: Brand.radiusCard))
-            .overlay {
-                RoundedRectangle(cornerRadius: Brand.radiusCard)
-                    .strokeBorder(Brand.hairline, lineWidth: 0.75)
-                    .allowsHitTesting(false)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: Brand.radiusCard))
+            Label("定时发送", systemImage: "clock")
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minHeight: 38)
         }
-        .buttonStyle(ScheduleEntryPressStyle())
+        .buttonStyle(PanelActionStyle(role: .quiet))
         .help("选择文件并设置发送时间")
         .accessibilityLabel("定时发送")
         .accessibilityHint("先选择文件，再设置发送时间")
@@ -522,14 +538,6 @@ struct ContentView: View {
 
     private var dropZoneIsHighlighted: Bool {
         model.isDropTargeted || isDropHovered
-    }
-
-    private var dropZoneBackground: Color {
-        dropZoneIsHighlighted ? Brand.surfaceElevated : Brand.surface
-    }
-
-    private var dropZoneBorder: Color {
-        dropZoneIsHighlighted ? Brand.accent.opacity(0.55) : Color.primary.opacity(0.12)
     }
 
     private var dropZoneTitle: String {
@@ -664,8 +672,8 @@ struct ContentView: View {
 
     @ViewBuilder
     private func transferList(_ queue: TransferQueuePresentation) -> some View {
-        let groups = transferFilter.groups.filter { !queue.rows(in: $0).isEmpty }
-        if groups.isEmpty {
+        let entries = queue.listEntries(for: transferFilter)
+        if entries.isEmpty {
             VStack(spacing: 6) {
                 Text(transferEmptyTitle)
                     .font(.system(size: 13, weight: .medium))
@@ -678,30 +686,16 @@ struct ContentView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(groups, id: \.self) { group in
-                        let rows = queue.rows(in: group)
-                        listSubheader(group.title)
-                            .padding(.top, group == groups.first ? 0 : 6)
-                        ForEach(rows) { row in
-                            switch row {
-                            case let .transfer(transfer):
-                                transferItem(transfer)
-                            case let .plan(plan):
-                                ScheduledSendPlanView(
-                                    plan: plan,
-                                    isSelected: model.queueSelection == .scheduled(plan.id),
-                                    onSelect: { model.queueSelection = .scheduled(plan.id) },
-                                    onPreview: { model.previewQueueItem(.scheduled(plan.id)) },
-                                    sendNow: { model.sendScheduledNow(plan) },
-                                    reschedule: { model.rescheduleScheduled(plan, to: $0) },
-                                    cancel: { model.cancelScheduled(plan) },
-                                    onHoverChange: { hovering in
-                                        updateQueueHoverSelection(.scheduled(plan.id), hovering: hovering)
-                                    }
-                                )
-                            }
-                            if row.id != rows.last?.id {
-                                Divider().padding(.leading, 48).opacity(0.4)
+                    ForEach(entries) { entry in
+                        switch entry {
+                        case let .header(group, isFirst):
+                            listSubheader(group.title).padding(.top, isFirst ? 0 : 6)
+                        case let .row(row, showsDivider):
+                            VStack(spacing: 0) {
+                                transferListRow(row)
+                                if showsDivider {
+                                    Divider().padding(.leading, 48).opacity(0.4)
+                                }
                             }
                         }
                     }
@@ -713,6 +707,25 @@ struct ContentView: View {
             .background(CompactScrollViewConfigurator())
             // Never inherit a scrolled-down history position when switching tabs.
             .id(transferFilter)
+        }
+    }
+
+    @ViewBuilder
+    private func transferListRow(_ row: TransferQueuePresentation.Row) -> some View {
+        switch row {
+        case let .transfer(transfer):
+            transferItem(transfer)
+        case let .plan(plan):
+            ScheduledSendPlanView(
+                plan: plan,
+                isSelected: model.queueSelection == .scheduled(plan.id),
+                onSelect: { model.queueSelection = .scheduled(plan.id) },
+                onPreview: { model.previewQueueItem(.scheduled(plan.id)) },
+                sendNow: { model.sendScheduledNow(plan) },
+                reschedule: { model.rescheduleScheduled(plan, to: $0) },
+                cancel: { model.cancelScheduled(plan) },
+                onHoverChange: { updateQueueHoverSelection(.scheduled(plan.id), hovering: $0) }
+            )
         }
     }
 
@@ -776,18 +789,9 @@ struct ContentView: View {
         }
         .padding(.vertical, 7)
         .padding(.horizontal, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(
-                    model.queueSelection == .transfer(transfer.id) || hoveredTransferID == transfer.id
-                        ? Brand.surfaceElevated
-                        : .clear
-                )
-        )
-        .onHover { hovering in
-            hoveredTransferID = hovering ? transfer.id : nil
-            updateQueueHoverSelection(.transfer(transfer.id), hovering: hovering)
-        }
+        .modifier(QueueRowHighlight(isSelected: model.queueSelection == .transfer(transfer.id)) {
+            updateQueueHoverSelection(.transfer(transfer.id), hovering: $0)
+        })
         .contextMenu {
             if transfer.isTerminal {
                 Button("删除记录…", role: .destructive) {
@@ -795,10 +799,6 @@ struct ContentView: View {
                 }
             }
         }
-        .animation(
-            reduceMotion ? nil : .easeOut(duration: 0.12),
-            value: model.queueSelection == .transfer(transfer.id) || hoveredTransferID == transfer.id
-        )
         .help(
             displayedFailureMessage(transfer)
                 ?? transfer.message
@@ -853,14 +853,11 @@ struct ContentView: View {
                 .truncationMode(.middle)
 
             if transfer.status == .sending {
-                if transfer.stage == .waitingForContext {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                        .tint(Brand.warning)
-                } else {
-                    ProgressView(value: transfer.progress ?? 0)
+                if let fraction = transfer.uploadFraction {
+                    ProgressView(value: fraction)
                         .progressViewStyle(.linear)
                         .tint(Brand.accent)
+                        .accessibilityLabel("上传进度")
                 }
                 Text(progressDetail(transfer))
                     .font(.system(size: 11.5))
@@ -908,7 +905,11 @@ struct ContentView: View {
             switch transfer.stage {
             case .waitingToSend: "等待提交"
             case .waitingForContext: "等待刷新"
-            default: "\(Int((transfer.progress ?? 0) * 100))%"
+            case .preparing: "准备中"
+            case .encrypting: "加密中"
+            case .sending: "提交中"
+            case .finished: "完成"
+            case .uploading, nil: transfer.uploadFraction.map { "\(Int($0 * 100))%" } ?? "发送中"
             }
         case .sent: "完成"
         case .failed: transfer.uncertainDelivery == true ? "待核对" : (transfer.isCancelled ? "已取消" : "失败")
@@ -925,21 +926,13 @@ struct ContentView: View {
     }
 
     private func progressDetail(_ transfer: TransferRecord) -> String {
-        let stage: String
-        switch transfer.stage {
-        case .preparing: stage = "准备"
-        case .encrypting: stage = "加密"
-        case .uploading: stage = "上传"
-        case .waitingToSend: stage = "等待微信提交"
-        case .sending: stage = "提交"
-        case .waitingForContext: stage = "请给 ClawBot 发一条消息，收到后自动继续"
-        case .finished: stage = "完成"
-        case nil: stage = "发送中"
+        if transfer.stage == .waitingForContext {
+            return "给 ClawBot 发一条消息即可继续"
         }
-        if let sent = transfer.sentBytes, sent > 0 {
-            return "\(stage) · \(formatBytes(sent)) / \(formatBytes(transfer.byteCount))"
+        if let sent = transfer.sentBytes, transfer.uploadFraction != nil {
+            return "上传 · \(formatBytes(sent)) / \(formatBytes(transfer.byteCount))"
         }
-        return "\(stage) · \(formatBytes(transfer.byteCount))"
+        return formatBytes(transfer.byteCount)
     }
 
     private var footer: some View {
@@ -952,27 +945,82 @@ struct ContentView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.primary)
             } else {
-                Text("就绪")
+                Text(model.hasActiveTransfers ? "任务处理中" : "就绪")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
             }
             Spacer(minLength: 12)
-            DataSafetyHint(isHovered: $isDataSafetyHovered)
-                .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 6) {
+                DataSafetyHint(isHovered: $isDataSafetyHovered)
+                SocialLinksView(appVersion: model.appVersion)
+            }
+            .fixedSize()
         }
         .padding(.horizontal, Brand.pageInset)
-        .frame(height: 35)
+        .frame(height: 40)
     }
 }
 
-private struct ScheduleEntryPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(configuration.isPressed ? Color.primary : Color.secondary)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .animation(reduceMotion ? nil : Brand.Motion.hover, value: configuration.isPressed)
+private struct InboxArrivalDot: View {
+    let animates: Bool
+
+    var body: some View {
+        Group {
+            if animates {
+                TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
+                    let elapsed = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6)
+                    let phase = (1 - cos(elapsed / 2.6 * 2 * .pi)) / 2
+                    dot(phase: phase)
+                }
+            } else {
+                dot(phase: 0)
+            }
+        }
+        .frame(width: 10, height: 10)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func dot(phase: Double) -> some View {
+        ZStack {
+            Circle()
+                .fill(Brand.controlAccent.opacity(0.22 * phase))
+                .frame(width: 7 + 3 * phase, height: 7 + 3 * phase)
+            Circle()
+                .fill(Brand.controlAccent)
+                .frame(width: 6 + phase, height: 6 + phase)
+        }
+    }
+}
+
+struct PanelMoreMenu: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Menu {
+            if !model.showsServices {
+                Button("设置…", systemImage: "gearshape") {
+                    model.queueHoverSelection = nil
+                    model.openSettings()
+                }
+            }
+            Link("帮助与反馈", destination: Brand.feedbackURL)
+            Divider()
+            Button("退出 WeClaw Send", systemImage: "power", action: model.quit)
+                .keyboardShortcut("q", modifiers: .command)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 29, height: 29)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("更多操作与退出")
+        .accessibilityLabel("更多操作与退出")
     }
 }
 
@@ -1044,11 +1092,43 @@ private struct AppUpdateNoticeCard: View {
     }
 }
 
-private func relativeTime(_ date: Date) -> String {
+// Row-local state: trackpad scrolling moves rows beneath a stationary pointer.
+struct QueueRowHighlight: ViewModifier {
+    let isSelected: Bool
+    let onHoverChange: (Bool) -> Void
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected || isHovered ? Brand.surfaceElevated : .clear)
+            )
+            .onHover { hovering in
+                guard isHovered != hovering else { return }
+                isHovered = hovering
+                onHoverChange(hovering)
+            }
+            .onDisappear {
+                if isHovered {
+                    isHovered = false
+                    onHoverChange(false)
+                }
+            }
+    }
+}
+
+@MainActor
+private let transferRelativeTimeFormatter: RelativeDateTimeFormatter = {
     let formatter = RelativeDateTimeFormatter()
     formatter.unitsStyle = .short
     formatter.locale = Locale(identifier: "zh_CN")
-    return formatter.localizedString(for: date, relativeTo: Date())
+    return formatter
+}()
+
+@MainActor
+private func relativeTime(_ date: Date) -> String {
+    transferRelativeTimeFormatter.localizedString(for: date, relativeTo: Date())
 }
 
 func formatBytes(_ byteCount: Int64) -> String {

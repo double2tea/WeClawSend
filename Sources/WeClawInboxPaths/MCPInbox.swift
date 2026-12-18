@@ -1,15 +1,12 @@
 import Foundation
-#if canImport(WeClawInboxPaths)
-import WeClawInboxPaths
-#endif
 
-struct MCPInbox {
+public struct MCPInbox {
     let paths: InboxStoragePaths
-    var root: URL { paths.root }
+    public var root: URL { paths.root }
 
-    init(root: URL? = nil) { paths = InboxStoragePaths(root: root) }
+    public init(root: URL? = nil) { paths = InboxStoragePaths(root: root) }
 
-    struct Entry: Decodable {
+    public struct Entry: Decodable {
         let id: String
         let name: String
         let kind: Int
@@ -18,21 +15,21 @@ struct MCPInbox {
         let storageID: UUID?
 
         // Do not decode or expose pending media URLs, tokens, or keys.
-        var publicFields: [String: Any] {
+        public var publicFields: [String: Any] {
             ["id": id, "name": name, "kind": [2: "image", 3: "voice", 5: "video"][kind] ?? "file",
              "received_at": ISO8601DateFormatter().string(from: date)]
         }
     }
 
-    static func validID(_ id: String) -> Bool { InboxStoragePaths.validItemID(id) }
+    public static func validID(_ id: String) -> Bool { InboxStoragePaths.validItemID(id) }
 
-    func items() -> [Entry] {
+    public func items() -> [Entry] {
         let urls = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         return urls.compactMap { get($0.lastPathComponent)?.0 }
             .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
     }
 
-    func get(_ id: String) -> (Entry, String)? {
+    public func get(_ id: String) -> (Entry, String)? {
         guard InboxStoragePaths.validItemID(id) else { return nil }
         let directory = root.appending(path: id, directoryHint: .isDirectory)
         let metadata = directory.appending(path: "item.json")

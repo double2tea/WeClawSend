@@ -146,6 +146,8 @@ struct WeChatInboxItem: Codable, Equatable, Sendable, Identifiable {
     var retryCount: Int? = nil
     var retryAfter: Date? = nil
     var storageID: UUID? = nil
+    var trashedAt: Date? = nil
+    var announcesArrival: Bool? = nil
 
     func isReadyToDownload(for account: String?, now: Date = .now) -> Bool {
         self.account == account && !saved && failure == nil && reference != nil
@@ -271,6 +273,22 @@ struct InboxStorageStatus: Equatable, Sendable {
     var isWarning: Bool { (freeBytes ?? 0) < InboxStoragePaths.warningBytes }
 }
 
+/// Read state is based on stable item IDs, not the remote message timestamp;
+/// retries, app relaunch and out-of-order deliveries don't generate new alerts.
+struct InboxReadState {
+    private(set) var viewedIDs: Set<String> = []
+
+    mutating func markViewed(_ items: [WeChatInboxItem]) -> Bool {
+        let previousCount = viewedIDs.count
+        viewedIDs.formUnion(items.lazy.filter { $0.announcesArrival == true }.map(\.id))
+        return viewedIDs.count != previousCount
+    }
+
+    func unreadCount(_ items: [WeChatInboxItem]) -> Int {
+        items.count { $0.announcesArrival == true && !viewedIDs.contains($0.id) }
+    }
+}
+
 struct WeChatInboxStore: Sendable {
     let paths: InboxStoragePaths
     var root: URL { paths.root }
@@ -332,6 +350,8 @@ struct WeChatInboxStore: Sendable {
                 kind: item.type ?? 4, date: date, reference: media?.media, hexKey: media?.hexKey,
                 expectedSize: media?.length.flatMap(Int.init), expectedMD5: media?.md5
             )
+            // Legacy records intentionally stay silent after the update.
+            record.announcesArrival = true
             if media?.media == nil { record.failure = InboxFailure.invalidMedia.localizedDescription }
             try write(record)
         }
@@ -349,6 +369,7 @@ struct WeChatInboxStore: Sendable {
     func items() -> [WeChatInboxItem] {
         ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
             .compactMap { item(id: $0.lastPathComponent) }
+            .filter { $0.trashedAt == nil || availableFileURL($0) != nil }
             .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
     }
 
@@ -360,7 +381,53 @@ struct WeChatInboxStore: Sendable {
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: metadata(item.id).path)
     }
 
-    func download(_ item: WeChatInboxItem, limit: InboxFileLimit = .defaultLimit) async throws -> WeChatInboxItem {
+    enum TrashFailure: LocalizedError {
+        case copyUnavailable
+        case inUse
+
+        var errorDescription: String? {
+            switch self {
+            case .copyUnavailable: "找不到可移走的本机副本。"
+            case .inUse: "文件仍被文件篮或待发任务使用，请先移除引用或取消任务。"
+            }
+        }
+    }
+
+    func trashAttachment(
+        id: String,
+        protectedURLs: [URL],
+        moveToTrash: (URL) throws -> Void = {
+            try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+        }
+    ) throws {
+        guard let original = item(id: id), let file = availableFileURL(original) else {
+            throw TrashFailure.copyUnavailable
+        }
+        let path = file.standardizedFileURL.path
+        guard !protectedURLs.contains(where: { url in
+            let reference = url.standardizedFileURL.resolvingSymlinksInPath().path
+            return path == reference || path.hasPrefix(reference == "/" ? "/" : reference + "/")
+        }) else { throw TrashFailure.inUse }
+
+        // Keep the metadata for deduplication. A failed move or an interruption
+        // before the move still leaves the original visible; Finder Put Back
+        // also makes it visible again when the original path is restored.
+        var marked = original
+        marked.trashedAt = .now
+        try write(marked)
+        do {
+            try moveToTrash(file)
+        } catch {
+            try? write(original)
+            throw error
+        }
+    }
+
+    func download(
+        _ item: WeChatInboxItem,
+        limit: InboxFileLimit = .defaultLimit,
+        onProgress: (@MainActor @Sendable (Double) -> Void)? = nil
+    ) async throws -> WeChatInboxItem {
         var result = item
         let fm = FileManager.default
         guard let reference = item.reference else { throw InboxFailure.invalidMedia }
@@ -408,6 +475,9 @@ struct WeChatInboxStore: Sendable {
         chunk.reserveCapacity(64 * 1024)
         var total = 0
         var nextSpaceCheck = 8 * 1024 * 1024
+        // Use the HTTP payload length, not the plaintext size of an encrypted attachment.
+        let length = response.expectedContentLength
+        var nextReport = ContinuousClock.now + .milliseconds(240)
         for try await byte in stream {
             total += 1
             guard total <= limit.bytes + 16 else { throw InboxFailure.fileLimit(limit.rawValue) }
@@ -420,6 +490,10 @@ struct WeChatInboxStore: Sendable {
                 }
                 try file.write(contentsOf: chunk)
                 chunk.removeAll(keepingCapacity: true)
+                if let onProgress, length > 0, total < length, ContinuousClock.now >= nextReport {
+                    await onProgress(Double(total) / Double(length))
+                    nextReport = .now + .milliseconds(200)
+                }
             }
         }
         try file.write(contentsOf: chunk)

@@ -101,6 +101,13 @@ final class ShelfModel: ObservableObject {
     @Published private(set) var color: FileBasketColor
     @Published private(set) var backgroundOpacity: Double
     var onChange: (() -> Void)?
+    private(set) var canAutoName: Bool
+    private(set) var disposableWhenEmpty: Bool
+    var shouldAutoName: ((URL) -> Bool)?
+
+    var isDisposableEmpty: Bool {
+        disposableWhenEmpty && items.isEmpty
+    }
 
     var urls: [URL] {
         items.map(\.url)
@@ -111,27 +118,42 @@ final class ShelfModel: ObservableObject {
         title: String = "文件篮",
         items: [ShelfItem] = [],
         color: FileBasketColor = .graphite,
-        backgroundOpacity: Double = 0.9
+        backgroundOpacity: Double = 0.9,
+        canAutoName: Bool = false,
+        disposableWhenEmpty: Bool = false
     ) {
         self.id = id
         self.title = title
         self.items = items.filter { Self.isSupportedItem($0.url) }
         self.color = color
+        self.canAutoName = canAutoName && items.isEmpty
+        self.disposableWhenEmpty = disposableWhenEmpty && items.isEmpty
         self.backgroundOpacity = Self.normalizedOpacity(backgroundOpacity)
     }
 
     @discardableResult
     func rename(to proposedTitle: String) -> Bool {
         let normalized = proposedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty, normalized != title else { return false }
-        title = normalized
+        guard !normalized.isEmpty else { return false }
+        let changed = normalized != title
+        guard changed || canAutoName || disposableWhenEmpty else { return false }
+        canAutoName = false
+        disposableWhenEmpty = false
+        if changed { title = normalized }
         onChange?()
-        return true
+        return changed
+    }
+
+    func keepAsPersistentBasket() {
+        guard disposableWhenEmpty else { return }
+        disposableWhenEmpty = false
+        onChange?()
     }
 
     func setAppearance(color: FileBasketColor, backgroundOpacity: Double) {
         let normalizedOpacity = Self.normalizedOpacity(backgroundOpacity)
         guard self.color != color || self.backgroundOpacity != normalizedOpacity else { return }
+        disposableWhenEmpty = false
         self.color = color
         self.backgroundOpacity = normalizedOpacity
         onChange?()
@@ -153,6 +175,13 @@ final class ShelfModel: ObservableObject {
             return ShelfItem(path: path)
         }
         guard !newItems.isEmpty else { return 0 }
+        if canAutoName, items.isEmpty, newItems.count == 1, shouldAutoName?(newItems[0].url) == true,
+           let inferred = Self.inferredTitle(for: newItems[0]) {
+            title = inferred
+        }
+        // A basket that was ever used must not later become an auto-disposable draft.
+        canAutoName = false
+        disposableWhenEmpty = false
         items.append(contentsOf: newItems)
         onChange?()
         return newItems.count
@@ -184,6 +213,8 @@ final class ShelfModel: ObservableObject {
             updatedItems.insert(item, at: min(max(index, 0), updatedItems.count))
         }
         guard updatedItems != items else { return }
+        canAutoName = false
+        disposableWhenEmpty = false
         items = updatedItems
         onChange?()
     }
@@ -197,6 +228,20 @@ final class ShelfModel: ObservableObject {
             onChange?()
         }
         return removedCount
+    }
+
+    private static func inferredTitle(for item: ShelfItem) -> String? {
+        let url = item.url
+        guard let kind = item.kind else { return nil }
+        let name = kind == .folder ? item.fileName : url.deletingPathExtension().lastPathComponent
+        let clean = name.components(separatedBy: .whitespacesAndNewlines.union(.controlCharacters))
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        let letters = CharacterSet.letters
+        guard !clean.isEmpty, !clean.hasPrefix("."), UUID(uuidString: clean) == nil,
+              clean.unicodeScalars.contains(where: { letters.contains($0) }),
+              !["untitled", "未命名", "新建文件夹"].contains(clean.lowercased()) else { return nil }
+        if clean.count <= 24 { return clean }
+        return String(clean.prefix(23)).trimmingCharacters(in: .whitespaces) + "…"
     }
 
     static func isSupportedItem(_ url: URL) -> Bool {

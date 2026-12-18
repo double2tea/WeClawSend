@@ -1,6 +1,7 @@
 import AppKit
 import QuickLookThumbnailing
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum ShelfShareDestination {
     case airDrop
@@ -66,7 +67,6 @@ struct ShelfView: View {
     let resetPresentationSize: () -> Void
 
     @State private var isDropTargeted = false
-    @State private var hoveredItemID: UUID?
     @State private var showsDeleteConfirmation = false
     @State private var showsZIPNaming = false
     @State private var showsTimingPicker = false
@@ -79,7 +79,8 @@ struct ShelfView: View {
     @State private var titleDraft = ""
     @FocusState private var isTitleFieldFocused: Bool
     @State private var isActionsMenuHovered = false
-    @State private var itemFrames: [UUID: CGRect] = [:]
+    @State private var collectionGeometry = ShelfCollectionGeometry()
+    @State private var fileMetadata: [String: ShelfFileMetadata] = [:]
     @State private var marqueeRect: CGRect?
     @State private var marqueeBaseSelection: Set<UUID> = []
     @State private var ignoresMarqueeDrag = false
@@ -126,9 +127,26 @@ struct ShelfView: View {
                 rootHeight = height
             }
             .animation(
-                reduceMotion ? nil : .smooth(duration: 0.2, extraBounce: 0),
+                reduceMotion ? nil : Brand.Motion.panel,
                 value: session.statusMessage
             )
+            .task(id: shelf.items) {
+                let paths = Set(shelf.items.map(\.path))
+                let probe = Task.detached(priority: .utility) {
+                    var metadata: [String: ShelfFileMetadata] = [:]
+                    for path in paths {
+                        guard !Task.isCancelled else { break }
+                        metadata[path] = ShelfFileMetadata.read(url: URL(fileURLWithPath: path))
+                    }
+                    return metadata
+                }
+                let snapshot = await withTaskCancellationHandler {
+                    await probe.value
+                } onCancel: {
+                    probe.cancel()
+                }
+                if !Task.isCancelled { fileMetadata = snapshot }
+            }
             .onChange(of: session.removalRequestGeneration) { _, _ in
                 removeSelectedItems()
             }
@@ -467,7 +485,7 @@ struct ShelfView: View {
     private var readerItemTransition: AnyTransition {
         guard !reduceMotion else { return .opacity }
         return .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: readerItemDirection * 12)),
+            insertion: .opacity.combined(with: .offset(y: readerItemDirection * 6)),
             removal: .opacity
         )
     }
@@ -736,7 +754,7 @@ struct ShelfView: View {
                     .help("折叠文件篮")
                     .accessibilityLabel("折叠\(shelf.title)")
                     .onHover { hovering in
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                        withAnimation(reduceMotion ? nil : Brand.Motion.hover) {
                             isTitleHovered = hovering
                         }
                     }
@@ -796,7 +814,7 @@ struct ShelfView: View {
             withAnimation(reduceMotion ? nil : Brand.Motion.page) {
                 session.displayMode = mode
             }
-            itemFrames = [:]
+            collectionGeometry.frames = [:]
             marqueeRect = nil
         } label: {
             Image(systemName: systemImage)
@@ -821,8 +839,7 @@ struct ShelfView: View {
     private var basketSummary: String {
         guard !shelf.items.isEmpty else { return isDropTargeted ? "松开以加入" : "0 个项目" }
         let fileBytes = shelf.items.reduce(Int64.zero) { total, item in
-            guard item.kind == .file else { return total }
-            return total + ShelfItemPresentationCache.fileSize(for: item.url)
+            total + (fileMetadata[item.path]?.byteCount ?? 0)
         }
         let count = "\(shelf.items.count) 个项目"
         return fileBytes > 0 ? "\(count) · \(formatBytes(fileBytes))" : count
@@ -895,7 +912,7 @@ struct ShelfView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+            withAnimation(reduceMotion ? nil : Brand.Motion.hover) {
                 isActionsMenuHovered = hovering
             }
         }
@@ -932,8 +949,10 @@ struct ShelfView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .coordinateSpace(name: itemListCoordinateSpace)
             .onPreferenceChange(ShelfItemFramePreferenceKey.self) { frames in
-                guard itemFrames != frames else { return }
-                itemFrames = frames
+                collectionGeometry.frames = frames
+            }
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+                collectionGeometry.size = size
             }
             .overlay(alignment: .topLeading) {
                 if let marqueeRect {
@@ -953,7 +972,9 @@ struct ShelfView: View {
             .simultaneousGesture(addFilesFromEmptySpaceGesture)
             .onChange(of: session.selectedItemID) { _, newID in
                 guard marqueeRect == nil, let newID else { return }
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.2, extraBounce: 0)) {
+                if let frame = collectionGeometry.frames[newID],
+                   CGRect(origin: .zero, size: collectionGeometry.size).contains(frame) { return }
+                withAnimation(reduceMotion ? nil : Brand.Motion.panel) {
                     proxy.scrollTo(newID, anchor: .center)
                 }
             }
@@ -1000,8 +1021,7 @@ struct ShelfView: View {
                 item: item,
                 isSelected: isSelected,
                 selectedCount: session.selectedItemIDs.count,
-                isHovered: hoveredItemID == item.id,
-                onHover: { hovering in updateHoveredItem(item.id, hovering: hovering) },
+                metadata: fileMetadata[item.path],
                 onSelect: { extending, toggling in select(item, extending: extending, toggling: toggling) },
                 dragItems: { session.dragItems(startingAt: item.id, in: shelf.items) },
                 onPreview: { preview(item) },
@@ -1020,8 +1040,7 @@ struct ShelfView: View {
                 item: item,
                 isSelected: isSelected,
                 selectedCount: session.selectedItemIDs.count,
-                isHovered: hoveredItemID == item.id,
-                onHover: { hovering in updateHoveredItem(item.id, hovering: hovering) },
+                metadata: fileMetadata[item.path],
                 onSelect: { extending, toggling in select(item, extending: extending, toggling: toggling) },
                 dragItems: { session.dragItems(startingAt: item.id, in: shelf.items) },
                 onPreview: { preview(item) },
@@ -1036,10 +1055,6 @@ struct ShelfView: View {
             )
             .transition(.opacity)
         }
-    }
-
-    private func updateHoveredItem(_ id: UUID, hovering: Bool) {
-        hoveredItemID = hovering ? id : (hoveredItemID == id ? nil : hoveredItemID)
     }
 
     private func conversionItems(for item: ShelfItem) -> [ShelfItem] {
@@ -1137,7 +1152,7 @@ struct ShelfView: View {
     private var addFilesFromEmptySpaceGesture: some Gesture {
         SpatialTapGesture(count: 2, coordinateSpace: .named(itemListCoordinateSpace))
             .onEnded { value in
-                guard !itemFrames.values.contains(where: { $0.contains(value.location) }) else {
+                guard !collectionGeometry.frames.values.contains(where: { $0.contains(value.location) }) else {
                     return
                 }
                 chooseFiles()
@@ -1146,11 +1161,11 @@ struct ShelfView: View {
 
     private func updateMarqueeSelection(_ value: DragGesture.Value) {
         if marqueeRect == nil {
-            guard !itemFrames.isEmpty else {
+            guard !collectionGeometry.frames.isEmpty else {
                 ignoresMarqueeDrag = true
                 return
             }
-            if itemFrames.values.contains(where: { $0.contains(value.startLocation) }) {
+            if collectionGeometry.frames.values.contains(where: { $0.contains(value.startLocation) }) {
                 ignoresMarqueeDrag = true
                 return
             }
@@ -1170,7 +1185,7 @@ struct ShelfView: View {
         marqueeRect = rect
         let enclosedIDs = ShelfMarqueeSelection.intersectingItemIDs(
             in: rect,
-            itemFrames: itemFrames
+            itemFrames: collectionGeometry.frames
         )
         session.setSelection(marqueeBaseSelection.union(enclosedIDs), in: shelf.items)
     }
@@ -1408,7 +1423,9 @@ struct ShelfView: View {
             } label: {
                 HStack(spacing: 5) {
                     if conversion.isRunning {
-                        ProgressView().controlSize(.mini)
+                        if conversion.progress == nil {
+                            InlineActivity(label: "正在转换")
+                        }
                         Text(conversion.isScanning || conversion.progress != nil || conversion.isCancelling
                              ? conversion.progressLabel : "转换中")
                             .monospacedDigit()
@@ -1786,7 +1803,7 @@ struct ShelfView: View {
         if targeted {
             conversionDraggedURLs = fileURLs(from: NSPasteboard(name: .drag))
         }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.18, extraBounce: 0)) {
+        withAnimation(reduceMotion ? nil : Brand.Motion.page) {
             isDropTargeted = targeted
         }
     }
@@ -1915,6 +1932,28 @@ private struct FileBasketAppearanceEditor: View {
     }
 }
 
+// Gesture hit-testing data, not rendered state. Scrolling must not rebuild the
+// entire basket merely because the rows' viewport coordinates changed.
+private final class ShelfCollectionGeometry {
+    var frames: [UUID: CGRect] = [:]
+    var size: CGSize = .zero
+}
+
+private struct ShelfFileMetadata: Sendable {
+    let kind: ShelfItemKind?
+    let byteCount: Int64
+
+    static func read(url: URL) -> Self {
+        let kind = ShelfItem.kind(for: url)
+        let bytes = kind == .file ? (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 : 0
+        return Self(kind: kind, byteCount: Int64(bytes))
+    }
+
+    func isTextDocument(url: URL) -> Bool {
+        kind == .file && ["txt", "md", "markdown"].contains(url.pathExtension.lowercased())
+    }
+}
+
 private struct ShelfItemFramePreferenceKey: PreferenceKey {
     static let defaultValue: [UUID: CGRect] = [:]
 
@@ -1948,7 +1987,7 @@ private struct ShelfPressButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1)
             .opacity(configuration.isPressed ? 0.72 : 1)
             .animation(
-                reduceMotion ? nil : .smooth(duration: 0.16, extraBounce: 0),
+                reduceMotion ? nil : Brand.Motion.quick,
                 value: configuration.isPressed
             )
     }
@@ -1961,8 +2000,7 @@ private struct ShelfItemTile: View {
     let item: ShelfItem
     let isSelected: Bool
     let selectedCount: Int
-    let isHovered: Bool
-    let onHover: (Bool) -> Void
+    let metadata: ShelfFileMetadata?
     let onSelect: (_ extending: Bool, _ toggling: Bool) -> Void
     let dragItems: () -> [ShelfItem]
     let onPreview: () -> Void
@@ -1975,6 +2013,7 @@ private struct ShelfItemTile: View {
     let onRemove: () -> Void
     let onReveal: () -> Void
 
+    @State private var isHovered = false
     @StateObject private var dragSource = ShelfItemDragSource()
 
     var body: some View {
@@ -1995,7 +2034,7 @@ private struct ShelfItemTile: View {
     private var interactiveTile: some View {
         tileContent
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .onHover(perform: onHover)
+            .onHover { isHovered = $0 }
             .background {
                 ShelfItemDragSourceAnchor(source: dragSource)
                     .allowsHitTesting(false)
@@ -2032,7 +2071,7 @@ private struct ShelfItemTile: View {
     private var tileContent: some View {
         VStack(spacing: 6) {
             Group {
-                if item.isTextDocument {
+                if metadata?.isTextDocument(url: item.url) == true {
                     ShelfTextDocumentPreview(url: item.url, width: 84, height: 62, cornerRadius: 7)
                 } else {
                     FileThumbnailView(
@@ -2051,7 +2090,7 @@ private struct ShelfItemTile: View {
                         .font(.system(size: 15, weight: .semibold))
                         .padding(4)
                         .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
-                        .transition(.opacity.combined(with: .scale(scale: 0.72)))
+                        .transition(.opacity)
                 }
             }
 
@@ -2120,13 +2159,14 @@ private struct ShelfItemTile: View {
     }
 
     private var detailText: String {
-        if item.isTextDocument {
+        if metadata?.isTextDocument(url: item.url) == true {
             return BasketTextClipStore.isManaged(item.url) ? "文本便笺" : "文本文件"
         }
-        return switch item.kind {
+        guard let metadata else { return "" }
+        return switch metadata.kind {
         case .folder: "文件夹"
         case .package: "包"
-        case .file: formatBytes(ShelfItemPresentationCache.fileSize(for: item.url))
+        case .file: formatBytes(metadata.byteCount)
         case nil: "不可用"
         }
     }
@@ -2139,8 +2179,7 @@ private struct ShelfItemRow: View {
     let item: ShelfItem
     let isSelected: Bool
     let selectedCount: Int
-    let isHovered: Bool
-    let onHover: (Bool) -> Void
+    let metadata: ShelfFileMetadata?
     let onSelect: (_ extending: Bool, _ toggling: Bool) -> Void
     let dragItems: () -> [ShelfItem]
     let onPreview: () -> Void
@@ -2153,6 +2192,7 @@ private struct ShelfItemRow: View {
     let onRemove: () -> Void
     let onReveal: () -> Void
 
+    @State private var isHovered = false
     @StateObject private var dragSource = ShelfItemDragSource()
 
     var body: some View {
@@ -2204,7 +2244,7 @@ private struct ShelfItemRow: View {
                 )
         }
         .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .onHover(perform: onHover)
+        .onHover { isHovered = $0 }
         .contextMenu {
             Button(selectedCount > 1 && isSelected ? "复制所选 \(selectedCount) 个项目" : "复制项目", action: onCopy)
             Button(previewMenuTitle, action: onPreview)
@@ -2234,7 +2274,7 @@ private struct ShelfItemRow: View {
     private var draggableContent: some View {
         HStack(spacing: 10) {
             Group {
-                if item.isTextDocument {
+                if metadata?.isTextDocument(url: item.url) == true {
                     ShelfTextDocumentPreview(url: item.url, width: 36, height: 36, cornerRadius: 6, compact: true)
                 } else {
                     FileThumbnailView(
@@ -2287,18 +2327,15 @@ private struct ShelfItemRow: View {
         return .clear
     }
 
-    private var fileSize: Int64 {
-        ShelfItemPresentationCache.fileSize(for: item.url)
-    }
-
     private var detailText: String {
-        if item.isTextDocument {
+        if metadata?.isTextDocument(url: item.url) == true {
             return BasketTextClipStore.isManaged(item.url) ? "文本便笺" : "文本文件"
         }
-        return switch item.kind {
+        guard let metadata else { return "" }
+        return switch metadata.kind {
         case .folder: "文件夹"
         case .package: "包"
-        case .file: formatBytes(fileSize)
+        case .file: formatBytes(metadata.byteCount)
         case nil: "不可用"
         }
     }
@@ -2496,7 +2533,7 @@ struct FilePreviewHitTarget<Content: View>: View {
                 }
             }
             .scaleEffect(!reduceMotion && isHovered ? 1.04 : 1)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: isHovered)
+            .animation(reduceMotion ? nil : Brand.Motion.quick, value: isHovered)
             .onHover { isHovered = $0 }
             .onTapGesture(perform: preview)
             .help("预览")
@@ -2596,20 +2633,34 @@ struct FileThumbnailView: View {
                 .stroke(Color.primary.opacity(0.06), lineWidth: 0.7)
         }
         .task(id: cacheKey) {
-            if let cached = ShelfItemPresentationCache.thumbnail(forKey: cacheKey) {
+            let key = cacheKey
+            if let cached = ShelfItemPresentationCache.thumbnail(forKey: key) {
                 thumbnail = cached
                 return
             }
             thumbnail = nil
-            guard shouldLoadThumbnail else { return }
-            await loadThumbnail()
+            guard policy == .always || kind.hasVisualContent,
+                  !ShelfItemPresentationCache.hasRecentThumbnailMiss(forKey: key)
+            else { return }
+            // History often references files moved off disk or on a sleeping
+            // external volume. Never probe filesystem existence on the UI thread.
+            let path = url.path
+            let check = Task.detached(priority: .utility) {
+                !Task.isCancelled && FileManager.default.fileExists(atPath: path)
+            }
+            let exists = await withTaskCancellationHandler {
+                await check.value
+            } onCancel: {
+                check.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            guard exists else {
+                ShelfItemPresentationCache.storeThumbnailMiss(forKey: key)
+                return
+            }
+            await loadThumbnail(forKey: key)
         }
         .accessibilityHidden(true)
-    }
-
-    private var shouldLoadThumbnail: Bool {
-        FileManager.default.fileExists(atPath: url.path)
-            && (policy == .always || kind.hasVisualContent)
     }
 
     private var cacheKey: String {
@@ -2621,8 +2672,8 @@ struct FileThumbnailView: View {
     }
 
     @MainActor
-    private func loadThumbnail() async {
-        if let cached = ShelfItemPresentationCache.thumbnail(forKey: cacheKey) {
+    private func loadThumbnail(forKey key: String) async {
+        if let cached = ShelfItemPresentationCache.thumbnail(forKey: key) {
             thumbnail = cached
             return
         }
@@ -2632,12 +2683,14 @@ struct FileThumbnailView: View {
             scale: NSScreen.main?.backingScaleFactor ?? 2,
             representationTypes: .thumbnail
         )
-        guard let representation = try? await QLThumbnailGenerator.shared
-            .generateBestRepresentation(for: request),
-              !Task.isCancelled
-        else { return }
+        let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
+        guard !Task.isCancelled else { return }
+        guard let representation else {
+            ShelfItemPresentationCache.storeThumbnailMiss(forKey: key)
+            return
+        }
         let image = representation.nsImage
-        ShelfItemPresentationCache.storeThumbnail(image, forKey: cacheKey)
+        ShelfItemPresentationCache.storeThumbnail(image, forKey: key)
         thumbnail = image
     }
 }
@@ -2665,31 +2718,24 @@ private enum ShelfItemPresentationCache {
 
     private final class TextInvalidationToken {}
 
-    private static let fileSizes = NSCache<NSString, NSNumber>()
     private static let icons = NSCache<NSString, NSImage>()
     private static let thumbnails = NSCache<NSString, NSImage>()
+    private static let thumbnailMisses: NSCache<NSString, NSDate> = {
+        let cache = NSCache<NSString, NSDate>()
+        cache.countLimit = 256
+        return cache
+    }()
     private static let texts = NSCache<NSString, NSString>()
     private static let textInvalidationTokens = NSCache<NSString, TextInvalidationToken>()
 
-    static func fileSize(for url: URL) -> Int64 {
-        let key = url.path as NSString
-        if let cached = fileSizes.object(forKey: key) {
-            return cached.int64Value
-        }
-        let value = Int64(
-            (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?
-                .int64Value ?? 0
-        )
-        fileSizes.setObject(NSNumber(value: value), forKey: key)
-        return value
-    }
-
     static func icon(for url: URL, size: CGFloat) -> NSImage {
-        let key = "\(url.path)#\(size)" as NSString
+        // A type icon is available without touching the file's volume.
+        let type = UTType(filenameExtension: url.pathExtension) ?? .item
+        let key = "\(type.identifier)#\(size)" as NSString
         if let cached = icons.object(forKey: key) {
             return cached
         }
-        let image = NSWorkspace.shared.icon(forFile: url.path)
+        let image = NSWorkspace.shared.icon(for: type)
         image.size = NSSize(width: size, height: size)
         icons.setObject(image, forKey: key)
         return image
@@ -2705,6 +2751,15 @@ private enum ShelfItemPresentationCache {
 
     static func thumbnail(forKey key: String) -> NSImage? {
         thumbnails.object(forKey: key as NSString)
+    }
+
+    static func hasRecentThumbnailMiss(forKey key: String) -> Bool {
+        guard let expiry = thumbnailMisses.object(forKey: key as NSString) else { return false }
+        return expiry.timeIntervalSinceNow > 0
+    }
+
+    static func storeThumbnailMiss(forKey key: String) {
+        thumbnailMisses.setObject(Date(timeIntervalSinceNow: 15) as NSDate, forKey: key as NSString)
     }
 
     static func storeThumbnail(_ image: NSImage, forKey key: String) {
