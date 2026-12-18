@@ -10,6 +10,8 @@ struct WeChatInboxView: View {
     @FocusState private var searchFocused: Bool
     @State private var missingCopies: Set<String> = []
     @State private var previewURL: URL?
+    @State private var trashCandidate: WeChatInboxItem?
+    @State private var showsTrashConfirmation = false
     @State private var checkGeneration = 0
 
     private enum Filter: String, CaseIterable {
@@ -73,6 +75,16 @@ struct WeChatInboxView: View {
             footer(visibleCount: items.count)
         }
         .quickLookPreview($previewURL)
+        .alert("移到废纸篓？", isPresented: $showsTrashConfirmation, presenting: trashCandidate) { item in
+            Button("取消", role: .cancel) { trashCandidate = nil }
+            Button("移到废纸篓", role: .destructive) {
+                trashCandidate = nil
+                previewURL = nil
+                model.trashInboxItem(item)
+            }
+        } message: { item in
+            Text("只移走「\(item.name)」的本机副本，不影响微信里的原消息。")
+        }
         .task(id: CopyCheck(savedIDs: model.inboxItems.filter(\.saved).map(\.id), generation: checkGeneration)) {
             await checkLocalCopies()
         }
@@ -356,6 +368,13 @@ struct WeChatInboxView: View {
                     checkGeneration += 1
                 } label: {
                     Label("在 Finder 中显示", systemImage: "folder")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    trashCandidate = item
+                    showsTrashConfirmation = true
+                } label: {
+                    Label("移到废纸篓…", systemImage: "trash")
                 }
             } label: {
                 Image(systemName: "ellipsis")

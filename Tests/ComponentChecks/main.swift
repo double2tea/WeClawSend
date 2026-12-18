@@ -2207,6 +2207,42 @@ do {
     try FileManager.default.removeItem(at: file)
     try inboxCheck.write(inboxSameName[1])
 }
+// Inbox trash only moves the payload; deduplication survives and failed or
+// interrupted operations never make a still-existing original disappear.
+do {
+    var sample = inboxSameName[1]
+    sample.saved = true
+    let file = inboxCheck.fileURL(sample)
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("disposable fixture".utf8).write(to: file)
+    try inboxCheck.write(sample)
+    for reference in [file, file.deletingLastPathComponent()] {
+        do {
+            try inboxCheck.trashAttachment(id: sample.id, protectedURLs: [reference]) { _ in
+                preconditionFailure("Protected payload was passed to the trash mover")
+            }
+            preconditionFailure("Expected a reference to block trash")
+        } catch WeChatInboxStore.TrashFailure.inUse {}
+    }
+    do {
+        try inboxCheck.trashAttachment(id: sample.id, protectedURLs: []) { _ in
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        preconditionFailure("A failed trash operation must surface an error")
+    } catch let error as CocoaError { precondition(error.code == .fileWriteNoPermission) }
+    precondition(inboxCheck.items().contains(sample))
+    let simulatedTrash = inboxCheckRoot.appending(path: "disposable-trash-copy")
+    try inboxCheck.trashAttachment(id: sample.id, protectedURLs: []) {
+        try FileManager.default.moveItem(at: $0, to: simulatedTrash)
+    }
+    precondition(inboxCheck.item(id: sample.id)?.trashedAt != nil)
+    precondition(!inboxCheck.items().contains { $0.id == sample.id })
+    precondition(FileManager.default.fileExists(atPath: simulatedTrash.path))
+    try FileManager.default.moveItem(at: simulatedTrash, to: file)
+    precondition(inboxCheck.items().contains { $0.id == sample.id })
+    try FileManager.default.removeItem(at: file)
+    try inboxCheck.write(inboxSameName[1])
+}
 precondition(InboxFileLimit.defaultLimit.bytes == 512 * 1024 * 1024)
 precondition(InboxFileLimit.mib1024.bytes == 1024 * 1024 * 1024)
 precondition(InboxFileLimit(rawValue: 4096) == nil)

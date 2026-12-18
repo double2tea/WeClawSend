@@ -146,6 +146,7 @@ struct WeChatInboxItem: Codable, Equatable, Sendable, Identifiable {
     var retryCount: Int? = nil
     var retryAfter: Date? = nil
     var storageID: UUID? = nil
+    var trashedAt: Date? = nil
 
     func isReadyToDownload(for account: String?, now: Date = .now) -> Bool {
         self.account == account && !saved && failure == nil && reference != nil
@@ -349,6 +350,7 @@ struct WeChatInboxStore: Sendable {
     func items() -> [WeChatInboxItem] {
         ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
             .compactMap { item(id: $0.lastPathComponent) }
+            .filter { $0.trashedAt == nil || availableFileURL($0) != nil }
             .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
     }
 
@@ -358,6 +360,48 @@ struct WeChatInboxStore: Sendable {
                                attributes: [.posixPermissions: 0o700])
         try JSONEncoder().encode(item).write(to: metadata(item.id), options: .atomic)
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: metadata(item.id).path)
+    }
+
+    enum TrashFailure: LocalizedError {
+        case copyUnavailable
+        case inUse
+
+        var errorDescription: String? {
+            switch self {
+            case .copyUnavailable: "找不到可移走的本机副本。"
+            case .inUse: "文件仍被文件篮或待发任务使用，请先移除引用或取消任务。"
+            }
+        }
+    }
+
+    func trashAttachment(
+        id: String,
+        protectedURLs: [URL],
+        moveToTrash: (URL) throws -> Void = {
+            try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+        }
+    ) throws {
+        guard let original = item(id: id), let file = availableFileURL(original) else {
+            throw TrashFailure.copyUnavailable
+        }
+        let path = file.standardizedFileURL.path
+        guard !protectedURLs.contains(where: { url in
+            let reference = url.standardizedFileURL.resolvingSymlinksInPath().path
+            return path == reference || path.hasPrefix(reference == "/" ? "/" : reference + "/")
+        }) else { throw TrashFailure.inUse }
+
+        // Keep the metadata for deduplication. A failed move or an interruption
+        // before the move still leaves the original visible; Finder Put Back
+        // also makes it visible again when the original path is restored.
+        var marked = original
+        marked.trashedAt = .now
+        try write(marked)
+        do {
+            try moveToTrash(file)
+        } catch {
+            try? write(original)
+            throw error
+        }
     }
 
     func download(

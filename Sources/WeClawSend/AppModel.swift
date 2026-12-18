@@ -1368,8 +1368,10 @@ final class AppModel: ObservableObject {
         inboxDownloadTask = Task { [weak self, service = runtime.weChat, store = weChatInbox] in
             await previousDownload?.value
             while !Task.isCancelled {
+                guard let generation = self?.inboxStorageGeneration else { return }
                 let entries = await Task.detached(priority: .utility) { store.items() }.value
                 guard !Task.isCancelled else { return }
+                guard generation == self?.inboxStorageGeneration else { continue }
                 if self?.inboxItems != entries { self?.inboxItems = entries }
                 let account = await service.accountID()
                 let now = Date()
@@ -1481,6 +1483,40 @@ final class AppModel: ObservableObject {
     func revealInboxItem(_ item: WeChatInboxItem) {
         guard let url = inboxFileForAction(item) else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func trashInboxItem(_ item: WeChatInboxItem) {
+        guard hasLoadedScheduledSends else {
+            presentedError = "正在读取待发任务，请稍后再试。"
+            return
+        }
+        // Check references and move in the same main-actor turn so a new local
+        // enqueue or basket edit cannot race between the check and the move.
+        var protectedURLs = fileBaskets.baskets.flatMap(\.urls)
+        protectedURLs += pendingSendSelection?.urls ?? []
+        protectedURLs += pendingEnqueuePaths.keys.map { URL(fileURLWithPath: $0) }
+        protectedURLs += recentTransfers.filter { $0.status == .queued || $0.status == .sending }.map(\.fileURL)
+        for plan in scheduledSends where [.scheduled, .sending, .needsAttention].contains(plan.status) {
+            protectedURLs += plan.remainingItems.map(\.fileURL)
+        }
+
+        do {
+            try weChatInbox.trashAttachment(id: item.id, protectedURLs: protectedURLs)
+            inboxStorageGeneration += 1
+            inboxItems.removeAll { $0.id == item.id }
+            let generation = inboxStorageGeneration
+            let store = weChatInbox
+            let items = inboxItems
+            Task { [weak self] in
+                let storage = await Task.detached(priority: .utility) { store.storageStatus(items: items) }.value
+                if self?.inboxStorageGeneration == generation { self?.inboxStorageStatus = storage }
+            }
+            showTransientNotice("已移到废纸篓")
+        } catch let error as WeChatInboxStore.TrashFailure {
+            presentedError = error.localizedDescription
+        } catch {
+            presentedError = "无法移到废纸篓。本机副本未被永久删除。"
+        }
     }
 
     func addInboxItemToBasket(_ item: WeChatInboxItem) {
