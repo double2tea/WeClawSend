@@ -342,16 +342,88 @@ struct ServicesView: View {
 
     private var inboxSettingsSection: some View {
         compactCard {
-            settingRow(
-                icon: "tray.and.arrow.down",
-                title: "在本机收件",
-                subtitle: "接收发给 ClawBot 的附件。关闭后保留已收文件。",
-                isOn: Binding(
-                    get: { model.inboxEnabled },
-                    set: { model.setInboxEnabled($0) }
+            VStack(alignment: .leading, spacing: 9) {
+                settingRow(
+                    icon: "tray.and.arrow.down",
+                    title: "在本机收件",
+                    subtitle: "接收发给 ClawBot 的附件。关闭后保留已收文件。",
+                    isOn: Binding(
+                        get: { model.inboxEnabled },
+                        set: { model.setInboxEnabled($0) }
+                    )
                 )
-            )
+                Divider().opacity(0.45)
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("新附件保存到")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        if let location = model.inboxStorageStatus?.directory {
+                            Text((location.path as NSString).abbreviatingWithTildeInPath)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(location.path)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Button("更改…", action: chooseInboxDirectory)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    if model.inboxStorageStatus?.isCustom == true {
+                        Button("用默认") { model.setInboxDirectory(nil) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                }
+                if let storage = model.inboxStorageStatus {
+                    Text("已收附件占用 \(formatBytes(storage.attachmentBytes)) · " +
+                         (storage.freeBytes.map { "目标磁盘剩余 \(formatBytes($0))" } ?? "保存目录不可用"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(storage.isWarning ? Brand.warning : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Text("单件大小上限")
+                        .font(.system(size: 11.5))
+                    Spacer()
+                    Menu(model.inboxFileLimit.title) {
+                        ForEach(InboxFileLimit.allCases, id: \.self) { limit in
+                            Button {
+                                model.setInboxFileLimit(limit)
+                            } label: {
+                                if limit == model.inboxFileLimit {
+                                    Label(limit.title, systemImage: "checkmark")
+                                } else {
+                                    Text(limit.title)
+                                }
+                            }
+                        }
+                    }
+                    .accessibilityLabel("单件大小上限")
+                    .accessibilityValue(model.inboxFileLimit.title)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+                Text("更改目录不会搬动旧附件。低于 5 GiB 时提醒，下载会为磁盘留出至少 2 GiB。")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    private func chooseInboxDirectory() {
+        let panel = NSOpenPanel()
+        panel.title = "选择微信附件保存位置"
+        panel.prompt = "选用"
+        panel.message = "将在选定位置创建「WeClaw 附件」文件夹。只影响之后下载的附件，旧文件不搬动。"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        model.setInboxDirectory(url)
     }
 
     private var settingsSection: some View {
@@ -649,6 +721,16 @@ struct ServicesView: View {
                     .help("复制 stdio JSON，供其它本机 Agent 手动添加")
                 }
 
+                Button {
+                    model.copyMCPInstallPrompt()
+                } label: {
+                    Label("复制安装提示词", systemImage: "text.badge.plus")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("粘贴到目标本机 Agent 会话，代你配置 WeClaw MCP")
+
                 LazyVGrid(
                     columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
                     spacing: 6
@@ -702,7 +784,7 @@ struct ServicesView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Image(systemName: host == .chatGPT ? "puzzlepiece.extension" : "arrow.down.to.line")
+                Image(systemName: "arrow.down.to.line")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)

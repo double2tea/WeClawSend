@@ -1,4 +1,5 @@
 import AppKit
+import WeClawInboxPaths
 import Foundation
 import UserNotifications
 
@@ -109,12 +110,19 @@ final class AppModel: ObservableObject {
     @Published private(set) var mcpInstallNotice: String?
     @Published private(set) var isInstallingMCP = false
     @Published private(set) var inboxEnabled = UserDefaults.standard.bool(forKey: AppSettings.weChatInboxEnabledKey)
+    @Published private(set) var inboxFileLimit = InboxFileLimit(
+        rawValue: UserDefaults.standard.integer(forKey: AppSettings.weChatInboxFileLimitKey)
+    ) ?? .defaultLimit
+    @Published private(set) var inboxStorageStatus: InboxStorageStatus?
+    @Published private(set) var inboxStoragePause: String?
     @Published private(set) var inboxItems: [WeChatInboxItem] = []
     @Published private(set) var inboxConnectionNotice: String?
     @Published private(set) var inboxDownloadingID: String?
     @Published var showsInbox = false
     private var inboxPollTask: Task<Void, Never>?
     private var inboxDownloadTask: Task<Void, Never>?
+    private var inboxStorageTask: Task<Void, Never>?
+    private var inboxStorageGeneration = 0
 
     let fileBaskets = FileBasketStore()
     let folderWatchStore = FolderWatchStore()
@@ -1268,6 +1276,54 @@ final class AppModel: ObservableObject {
         restartInboxTasks()
     }
 
+    func setInboxFileLimit(_ limit: InboxFileLimit) {
+        inboxFileLimit = limit
+        UserDefaults.standard.set(limit.rawValue, forKey: AppSettings.weChatInboxFileLimitKey)
+    }
+
+    var inboxStorageNotice: String? {
+        if let inboxStoragePause { return inboxStoragePause }
+        guard let status = inboxStorageStatus else { return nil }
+        guard let free = status.freeBytes else { return InboxStoragePaths.Failure.unavailable.localizedDescription }
+        if free < InboxStoragePaths.reserveBytes { return InboxStoragePaths.Failure.lowSpace.localizedDescription }
+        if status.isWarning { return "保存磁盘剩余 \(formatBytes(free))，请留意空间。" }
+        return nil
+    }
+
+    func setInboxDirectory(_ parent: URL?) {
+        do {
+            if let parent { try weChatInbox.paths.select(parent: parent) }
+            else { try weChatInbox.paths.reset() }
+            inboxStorageGeneration += 1
+            inboxStoragePause = nil
+            if let selected = try? weChatInbox.paths.current() {
+                inboxStorageStatus = InboxStorageStatus(
+                    directory: selected.directory, isCustom: selected.id != nil,
+                    attachmentBytes: inboxStorageStatus?.attachmentBytes ?? 0,
+                    freeBytes: weChatInbox.paths.freeBytes(in: selected)
+                )
+            }
+            showTransientNotice("保存目录已更新，旧附件保留在原处")
+        } catch {
+            presentedError = "无法更改保存目录，请确认文件夹可写。"
+        }
+    }
+
+    private func startInboxStorageMonitor() {
+        guard inboxStorageTask == nil else { return }
+        inboxStorageTask = Task { [weak self, store = weChatInbox] in
+            while !Task.isCancelled {
+                guard let generation = self?.inboxStorageGeneration,
+                      let items = self?.inboxItems else { return }
+                let status = await Task.detached(priority: .utility) { store.storageStatus(items: items) }.value
+                if !Task.isCancelled, generation == self?.inboxStorageGeneration, self?.inboxStorageStatus != status {
+                    self?.inboxStorageStatus = status
+                }
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+    }
+
     private func restartInboxTasks() {
         inboxPollTask?.cancel()
         inboxDownloadTask?.cancel()
@@ -1275,7 +1331,9 @@ final class AppModel: ObservableObject {
         let previousDownload = inboxDownloadTask
         inboxItems = weChatInbox.items()
         inboxConnectionNotice = nil
+        inboxStoragePause = nil
         inboxDownloadingID = nil
+        startInboxStorageMonitor()
         guard inboxEnabled else { return }
         inboxPollTask = Task { [weak self, service = runtime.weChat] in
             await previousPoll?.value
@@ -1311,9 +1369,31 @@ final class AppModel: ObservableObject {
                 }
                 self?.inboxDownloadingID = item.id
                 do {
-                    _ = try await store.download(item)
+                    _ = try await store.download(item, limit: self?.inboxFileLimit ?? .defaultLimit)
+                    if !Task.isCancelled { self?.inboxStoragePause = nil }
+                } catch let error as InboxStoragePaths.Failure {
+                    guard !Task.isCancelled else { return }
+                    self?.inboxDownloadingID = nil
+                    self?.inboxStoragePause = error.localizedDescription
+                    try? await Task.sleep(for: .seconds(8))
+                    continue
                 } catch {
                     guard !Task.isCancelled else { return }
+                    self?.inboxStoragePause = nil
+                    let cocoa = error as NSError
+                    if cocoa.domain == NSCocoaErrorDomain && cocoa.code == NSFileWriteOutOfSpaceError {
+                        self?.inboxDownloadingID = nil
+                        self?.inboxStoragePause = InboxStoragePaths.Failure.lowSpace.localizedDescription
+                        try? await Task.sleep(for: .seconds(8))
+                        continue
+                    }
+                    if cocoa.domain == NSCocoaErrorDomain &&
+                        [NSFileNoSuchFileError, NSFileWriteNoPermissionError, NSFileWriteVolumeReadOnlyError].contains(cocoa.code) {
+                        self?.inboxDownloadingID = nil
+                        self?.inboxStoragePause = InboxStoragePaths.Failure.unavailable.localizedDescription
+                        try? await Task.sleep(for: .seconds(8))
+                        continue
+                    }
                     var failed = item
                     failed.recordDownloadFailure(error)
                     do { try store.write(failed) }
@@ -1368,13 +1448,18 @@ final class AppModel: ObservableObject {
 
     func openInboxFolder() {
         do {
-            try FileManager.default.createDirectory(at: weChatInbox.root, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            if !NSWorkspace.shared.open(weChatInbox.root) {
-                presentedError = "无法在 Finder 中打开收件箱目录"
+            let location = try weChatInbox.paths.current()
+            if location.id == nil {
+                try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+            }
+            guard (try? location.directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+                  location.directory.resolvingSymlinksInPath().path == location.directory.path,
+                  NSWorkspace.shared.open(location.directory) else {
+                throw InboxStoragePaths.Failure.unavailable
             }
         } catch {
-            presentedError = "无法在本机创建收件箱目录"
+            presentedError = "保存目录不可用，请在设置中检查。"
         }
     }
 
@@ -2148,6 +2233,14 @@ final class AppModel: ObservableObject {
             : "未能写入剪贴板，请重试"
     }
 
+    func copyMCPInstallPrompt() {
+        let clipboard = NSPasteboard.general
+        clipboard.clearContents()
+        mcpInstallNotice = clipboard.setString(AgentMCPInstaller.installationPrompt(), forType: .string)
+            ? "安装提示词已复制，粘贴到你要配置的本机 Agent 会话。"
+            : "无法复制安装提示词"
+    }
+
     func installMCP(for host: WeClawMCPHost) {
         guard !isInstallingMCP else { return }
         isInstallingMCP = true
@@ -2279,6 +2372,7 @@ final class AppModel: ObservableObject {
     func quit() {
         inboxPollTask?.cancel()
         inboxDownloadTask?.cancel()
+        inboxStorageTask?.cancel()
         runtime.server.stop()
         NSApplication.shared.terminate(nil)
     }

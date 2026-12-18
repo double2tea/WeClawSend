@@ -234,9 +234,9 @@ struct ContentView: View {
                         }
                 }
                 .buttonStyle(PanelActionStyle(role: .tonal))
-                .help("微信收件箱")
+                .help(model.inboxStorageNotice ?? "微信收件箱")
                 .accessibilityLabel("微信收件箱")
-                .accessibilityValue(inboxIndicatorColor != nil ? "有附件下载失败" : "")
+                .accessibilityValue(model.inboxStorageNotice ?? (inboxIndicatorColor != nil ? "有附件下载失败" : ""))
                 if model.shelfEnabled {
                     Menu {
                         if fileBaskets.baskets.isEmpty {
@@ -425,6 +425,7 @@ struct ContentView: View {
 
     private var inboxIndicatorColor: Color? {
         if model.inboxItems.contains(where: { $0.failure != nil }) { return Brand.danger }
+        if model.inboxStorageNotice != nil { return Brand.warning }
         return nil
     }
 

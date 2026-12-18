@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if canImport(WeClawInboxPaths)
+import WeClawInboxPaths
+#endif
 
 struct InboundMessage: Decodable {
     let fromUserID: String?
@@ -112,12 +115,13 @@ struct InboundAttachment: Decodable {
 }
 
 enum InboxFailure: LocalizedError {
-    case invalidMedia, tooLarge, download(Int), integrity
+    case invalidMedia, tooLarge, fileLimit(Int), download(Int), integrity
 
     var errorDescription: String? {
         switch self {
         case .invalidMedia: "微信没有提供可用的附件信息"
-        case .tooLarge: "附件超过本机收件上限（512 MiB）"
+        case .tooLarge: "附件超过本机收件上限"
+        case let .fileLimit(mib): "附件超过本机收件上限（\(mib) MiB）"
         case .download(401), .download(403), .download(404), .download(410):
             "微信附件已不可下载，请让对方重新发送"
         case let .download(code): "微信附件下载失败（HTTP \(code)）"
@@ -141,6 +145,7 @@ struct WeChatInboxItem: Codable, Equatable, Sendable, Identifiable {
     // Optional on disk so older versions and existing records remain readable.
     var retryCount: Int? = nil
     var retryAfter: Date? = nil
+    var storageID: UUID? = nil
 
     func isReadyToDownload(for account: String?, now: Date = .now) -> Bool {
         self.account == account && !saved && failure == nil && reference != nil
@@ -250,36 +255,49 @@ private final class InboxNoRedirects: NSObject, URLSessionTaskDelegate {
     }
 }
 
-struct WeChatInboxStore: Sendable {
-    static let maxBytes = 512 * 1024 * 1024
-    let root: URL
+enum InboxFileLimit: Int, CaseIterable, Sendable {
+    case mib128 = 128, mib256 = 256, mib512 = 512, mib1024 = 1024
 
-    init(root: URL? = nil) {
-        self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appending(path: "WeClawSend/WeChat Inbox", directoryHint: .isDirectory)
-    }
+    static let defaultLimit = Self.mib512
+    var bytes: Int { rawValue * 1024 * 1024 }
+    var title: String { self == .mib1024 ? "1 GiB" : "\(rawValue) MiB" }
+}
+
+struct InboxStorageStatus: Equatable, Sendable {
+    let directory: URL
+    let isCustom: Bool
+    let attachmentBytes: Int64
+    let freeBytes: Int64?
+    var isWarning: Bool { (freeBytes ?? 0) < InboxStoragePaths.warningBytes }
+}
+
+struct WeChatInboxStore: Sendable {
+    let paths: InboxStoragePaths
+    var root: URL { paths.root }
+
+    init(root: URL? = nil) { paths = InboxStoragePaths(root: root) }
 
     private func directory(_ id: String) -> URL { root.appending(path: id, directoryHint: .isDirectory) }
     private func metadata(_ id: String) -> URL { directory(id).appending(path: "item.json") }
+
     func fileURL(_ item: WeChatInboxItem) -> URL {
+        // Used only to construct paths for fresh, validated records and fixtures.
         directory(item.id).appending(path: "Files", directoryHint: .isDirectory).appending(path: item.name)
     }
 
     func availableFileURL(_ item: WeChatInboxItem) -> URL? {
-        guard item.saved, Self.validID(item.id), !item.name.isEmpty,
-              Self.safeName(item.name, fallback: "") == item.name else { return nil }
-        let url = fileURL(item)
-        let expected = root.resolvingSymlinksInPath()
-            .appending(path: item.id, directoryHint: .isDirectory)
-            .appending(path: "Files", directoryHint: .isDirectory)
-            .appending(path: item.name)
-        guard url.resolvingSymlinksInPath().standardizedFileURL == expected.standardizedFileURL,
-              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
-        return url
+        guard item.saved, Self.safeName(item.name, fallback: "") == item.name else { return nil }
+        return paths.existingAttachment(id: item.id, name: item.name, storageID: item.storageID)
     }
 
-    private static func validID(_ id: String) -> Bool {
-        id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    func storageStatus(items: [WeChatInboxItem]) -> InboxStorageStatus {
+        let selected = try? paths.current()
+        let bytes = items.lazy.compactMap(availableFileURL).reduce(Int64(0)) { total, url in
+            let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileSizeKey])
+            return total + Int64(values?.totalFileAllocatedSize ?? values?.fileSize ?? 0)
+        }
+        return InboxStorageStatus(directory: selected?.directory ?? root, isCustom: selected?.id != nil,
+                                  attachmentBytes: bytes, freeBytes: selected.flatMap { paths.freeBytes(in: $0) })
     }
 
     static func safeName(_ raw: String?, fallback: String) -> String {
@@ -320,7 +338,7 @@ struct WeChatInboxStore: Sendable {
     }
 
     func item(id: String) -> WeChatInboxItem? {
-        guard Self.validID(id),
+        guard InboxStoragePaths.validItemID(id),
               let data = try? Data(contentsOf: metadata(id)),
               let item = try? JSONDecoder().decode(WeChatInboxItem.self, from: data),
               item.id == id, Self.safeName(item.name, fallback: "") == item.name, !item.name.isEmpty
@@ -342,7 +360,7 @@ struct WeChatInboxStore: Sendable {
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: metadata(item.id).path)
     }
 
-    func download(_ item: WeChatInboxItem) async throws -> WeChatInboxItem {
+    func download(_ item: WeChatInboxItem, limit: InboxFileLimit = .defaultLimit) async throws -> WeChatInboxItem {
         var result = item
         let fm = FileManager.default
         guard let reference = item.reference else { throw InboxFailure.invalidMedia }
@@ -352,9 +370,21 @@ struct WeChatInboxStore: Sendable {
         } else {
             try reference.encryptionKey(hex: item.hexKey)
         }
-        if let bytes = item.expectedSize, bytes < 0 || bytes > Self.maxBytes { throw InboxFailure.tooLarge }
+        if let bytes = item.expectedSize, bytes < 0 || bytes > limit.bytes { throw InboxFailure.fileLimit(limit.rawValue) }
         let url = try reference.downloadURL()
-        let dir = directory(item.id)
+        let destination = try paths.current()
+        let budget = Int64(min(item.expectedSize ?? limit.bytes, limit.bytes))
+        try paths.requireSpace(in: destination, workingBytes: (budget + 16) * (key == nil ? 1 : 2))
+        try Task.checkCancellation()
+        // Keep new temporary files on the destination disk, not on the startup disk.
+        let dir = destination.directory.appending(path: item.id, directoryHint: .isDirectory)
+        guard dir.resolvingSymlinksInPath().path == dir.path else { throw InboxStoragePaths.Failure.unavailable }
+        if !fm.fileExists(atPath: dir.path) {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: destination.id == nil,
+                                   attributes: [.posixPermissions: 0o700])
+        }
+        guard (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        else { throw InboxStoragePaths.Failure.unavailable }
         let sealed = dir.appending(path: "download.partial")
         let clear = dir.appending(path: "decrypted.partial")
         defer { try? fm.removeItem(at: sealed); try? fm.removeItem(at: clear) }
@@ -368,7 +398,7 @@ struct WeChatInboxStore: Sendable {
         guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
             throw InboxFailure.download((response as? HTTPURLResponse)?.statusCode ?? 0)
         }
-        guard response.expectedContentLength <= Int64(Self.maxBytes + 16) else { throw InboxFailure.tooLarge }
+        guard response.expectedContentLength <= Int64(limit.bytes + 16) else { throw InboxFailure.fileLimit(limit.rawValue) }
         guard fm.createFile(atPath: sealed.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
             throw CocoaError(.fileWriteUnknown)
         }
@@ -377,12 +407,17 @@ struct WeChatInboxStore: Sendable {
         var chunk = Data()
         chunk.reserveCapacity(64 * 1024)
         var total = 0
+        var nextSpaceCheck = 8 * 1024 * 1024
         for try await byte in stream {
             total += 1
-            guard total <= Self.maxBytes + 16 else { throw InboxFailure.tooLarge }
+            guard total <= limit.bytes + 16 else { throw InboxFailure.fileLimit(limit.rawValue) }
             chunk.append(byte)
             if chunk.count == 64 * 1024 {
                 try Task.checkCancellation()
+                if total >= nextSpaceCheck {
+                    try paths.requireSpace(in: destination, workingBytes: Int64(chunk.count))
+                    nextSpaceCheck += 8 * 1024 * 1024
+                }
                 try file.write(contentsOf: chunk)
                 chunk.removeAll(keepingCapacity: true)
             }
@@ -391,14 +426,20 @@ struct WeChatInboxStore: Sendable {
         try file.close()
         let payload: URL
         if let key {
-            let decrypted = try WeChatCrypto.aes128ECBDecryptFile(at: sealed, to: clear, key: key, maxBytes: Self.maxBytes)
+            try paths.requireSpace(in: destination, workingBytes: Int64(total))
+            let decrypted: EncryptedFileMetadata
+            do {
+                decrypted = try WeChatCrypto.aes128ECBDecryptFile(at: sealed, to: clear, key: key, maxBytes: limit.bytes)
+            } catch InboxFailure.tooLarge {
+                throw InboxFailure.fileLimit(limit.rawValue)
+            }
             if let size = item.expectedSize, size != decrypted.plaintextSize { throw InboxFailure.integrity }
             if let md5 = item.expectedMD5, !md5.isEmpty, md5.lowercased() != decrypted.plaintextMD5 {
                 throw InboxFailure.integrity
             }
             payload = clear
         } else {
-            guard total <= Self.maxBytes else { throw InboxFailure.tooLarge }
+            guard total <= limit.bytes else { throw InboxFailure.fileLimit(limit.rawValue) }
             payload = sealed
         }
         if item.kind == 2 || item.kind == 5 {
@@ -423,10 +464,18 @@ struct WeChatInboxStore: Sendable {
             if let suffix { result.name = "微信-\(item.id.prefix(8)).\(suffix)" }
         }
         try Task.checkCancellation()
-        let target = fileURL(result)
+        result.storageID = destination.id
+        guard let target = paths.attachmentURL(id: result.id, name: result.name, storageID: destination.id),
+              target.resolvingSymlinksInPath().path == target.path else { throw InboxStoragePaths.Failure.unavailable }
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true,
                                attributes: [.posixPermissions: 0o700])
-        if !fm.fileExists(atPath: target.path) { try fm.moveItem(at: payload, to: target) }
+        if fm.fileExists(atPath: target.path) {
+            // Do not adopt an unrelated or substituted file from a writable custom folder.
+            _ = try fm.replaceItemAt(target, withItemAt: payload, backupItemName: nil,
+                                     options: [.usingNewMetadataOnly])
+        } else {
+            try fm.moveItem(at: payload, to: target)
+        }
         result.saved = true
         result.resetDownloadRetry()
         result.reference = nil

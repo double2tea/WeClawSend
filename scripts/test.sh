@@ -21,6 +21,7 @@ swiftc -parse-as-library \
 "$TEST_DIR/mcp-installer-checks"
 
 swiftc -parse-as-library \
+    "$ROOT/Sources/WeClawInboxPaths/InboxStoragePaths.swift" \
     "$ROOT/Sources/WeClawCLI/MCPInbox.swift" \
     "$ROOT/Tests/MCPInboxChecks/main.swift" \
     -o "$TEST_DIR/mcp-inbox-checks"
@@ -96,6 +97,7 @@ swiftc \
     "$ROOT/Sources/WeClawSend/NotchDropController.swift" \
     "$ROOT/Sources/WeClawSend/WeChatCredentials.swift" \
     "$ROOT/Sources/WeClawSend/WeChatCrypto.swift" \
+    "$ROOT/Sources/WeClawInboxPaths/InboxStoragePaths.swift" \
     "$ROOT/Sources/WeClawSend/WeChatInbox.swift" \
     "$ROOT/Sources/WeClawSend/ScheduledSendPlan.swift" \
     "$ROOT/Sources/WeClawSend/WeChatService.swift" \

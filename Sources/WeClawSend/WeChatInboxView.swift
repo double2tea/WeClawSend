@@ -45,6 +45,20 @@ struct WeChatInboxView: View {
         return VStack(spacing: 0) {
             header
             Divider()
+            if let notice = model.inboxStorageNotice {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .accessibilityHidden(true)
+                    Text(notice).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("设置", action: openSettings)
+                        .buttonStyle(.link)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(Brand.warning)
+                .padding(.horizontal, Brand.pageInset)
+                .padding(.top, 10)
+            }
             if !model.inboxItems.isEmpty {
                 searchControls(matchingCount: matching.count, counts: groups.mapValues(\.count))
                     .padding(.horizontal, Brand.pageInset)
@@ -363,9 +377,12 @@ struct WeChatInboxView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             Spacer()
-            Text("附件只保存在本机")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+            if let storage = model.inboxStorageStatus {
+                Text("附件占用 \(formatBytes(storage.attachmentBytes))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .help(storage.freeBytes.map { "目标磁盘剩余 \(formatBytes($0))" } ?? "保存目录不可用")
+            }
         }
         .padding(.horizontal, Brand.pageInset)
         .frame(height: 38)
@@ -373,13 +390,14 @@ struct WeChatInboxView: View {
 
     private var statusChipKind: StatusChip.Kind {
         if !model.weChatStatus.isOnline { return .offline }
-        if model.inboxEnabled, model.inboxConnectionNotice == nil { return .ready }
+        if model.inboxEnabled, model.inboxConnectionNotice == nil, model.inboxStoragePause == nil { return .ready }
         return .checking
     }
 
     private var statusChipText: String {
         if !model.weChatStatus.isOnline { return "未登录" }
         if !model.inboxEnabled { return "已暂停" }
+        if model.inboxStoragePause != nil { return "存储暂停" }
         if model.inboxDownloadingID != nil { return "下载中" }
         return model.inboxConnectionNotice == nil ? "接收已开启" : "等待连接"
     }

@@ -1,12 +1,13 @@
 import Foundation
+#if canImport(WeClawInboxPaths)
+import WeClawInboxPaths
+#endif
 
 struct MCPInbox {
-    let root: URL
+    let paths: InboxStoragePaths
+    var root: URL { paths.root }
 
-    init(root: URL? = nil) {
-        self.root = (root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appending(path: "WeClawSend/WeChat Inbox", directoryHint: .isDirectory)).standardizedFileURL
-    }
+    init(root: URL? = nil) { paths = InboxStoragePaths(root: root) }
 
     struct Entry: Decodable {
         let id: String
@@ -14,6 +15,7 @@ struct MCPInbox {
         let kind: Int
         let date: Date
         let saved: Bool
+        let storageID: UUID?
 
         // Do not decode or expose pending media URLs, tokens, or keys.
         var publicFields: [String: Any] {
@@ -22,9 +24,7 @@ struct MCPInbox {
         }
     }
 
-    static func validID(_ id: String) -> Bool {
-        id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-    }
+    static func validID(_ id: String) -> Bool { InboxStoragePaths.validItemID(id) }
 
     func items() -> [Entry] {
         let urls = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
@@ -33,7 +33,7 @@ struct MCPInbox {
     }
 
     func get(_ id: String) -> (Entry, String)? {
-        guard Self.validID(id) else { return nil }
+        guard InboxStoragePaths.validItemID(id) else { return nil }
         let directory = root.appending(path: id, directoryHint: .isDirectory)
         let metadata = directory.appending(path: "item.json")
         guard metadata.resolvingSymlinksInPath().standardizedFileURL.path == metadata.path,
@@ -44,9 +44,7 @@ struct MCPInbox {
               item.saved, item.id == id, !item.name.isEmpty, !item.name.hasPrefix("."),
               !item.name.contains("/"), !item.name.contains("\\"), !item.name.utf8.contains(0)
         else { return nil }
-        let file = directory.appending(path: "Files", directoryHint: .isDirectory).appending(path: item.name)
-        guard file.resolvingSymlinksInPath().standardizedFileURL.path == file.path,
-              (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        guard let file = paths.existingAttachment(id: item.id, name: item.name, storageID: item.storageID)
         else { return nil }
         return (item, file.path)
     }

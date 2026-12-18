@@ -2191,6 +2191,10 @@ do {
     try FileManager.default.removeItem(at: file)
     try inboxCheck.write(inboxSameName[1])
 }
+precondition(InboxFileLimit.defaultLimit.bytes == 512 * 1024 * 1024)
+precondition(InboxFileLimit.mib1024.bytes == 1024 * 1024 * 1024)
+precondition(InboxFileLimit(rawValue: 4096) == nil)
+precondition(InboxFailure.fileLimit(256).localizedDescription.contains("256 MiB"))
 // Transient failures survive relaunch and do not stall a different queued item.
 let retryNow = Date(timeIntervalSince1970: 1_800_000_000)
 var inboxRetry = inboxSameName[0]

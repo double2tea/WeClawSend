@@ -14,7 +14,7 @@ struct MCPInstallerChecks {
         guard fm.createFile(atPath: cli.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o700]) else {
             fatalError("Failed to prepare CLI fixture")
         }
-        precondition(WeClawMCPHost.allCases.map(\.title) == ["ChatGPT", "Claude", "WorkBuddy", "Antigravity"])
+        precondition(WeClawMCPHost.allCases.map(\.title) == ["ChatGPT 桌面版", "Claude", "WorkBuddy", "Antigravity"])
         let snippet = try JSONSerialization.jsonObject(
             with: Data(AgentMCPInstaller.configSnippet(app: app).utf8)
         ) as! [String: [String: [String: Any]]]
@@ -58,32 +58,35 @@ struct MCPInstallerChecks {
             catch AgentInstallError.symlink {}
         }
 
-        let marketFile = home.appending(path: ".agents/plugins/marketplace.json")
-        let existingMarket = Data(#"{"name":"existing","interface":{"displayName":"My Plugins"},"plugins":[{"name":"my-existing","source":{"source":"local","path":"./plugins/my-existing"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"},"category":"Productivity"}]}"#.utf8)
-        try fm.createDirectory(at: marketFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try existingMarket.write(to: marketFile)
-        let note = try AgentMCPInstaller.install(.chatGPT, home: home, app: app)
-        precondition(note.contains("桌面版") && note.contains("安装"))
-        _ = try AgentMCPInstaller.install(.chatGPT, home: home, app: app)
-        let market = try JSONSerialization.jsonObject(with: Data(contentsOf: marketFile)) as! [String: Any]
-        precondition(market["name"] as? String == "existing")
-        let entries = market["plugins"] as! [[String: Any]]
-        precondition(entries.map { $0["name"] as! String } == ["my-existing", "weclaw-send"])
-        let registration = try JSONSerialization.jsonObject(
-            with: Data(contentsOf: home.appending(path: ".codex/plugins/weclaw-send/mcp.json"))
-        ) as! [String: Any]
-        let registered = registration["mcpServers"] as! [String: [String: Any]]
-        precondition(registered["weclaw"]?["type"] as? String == "stdio")
-        precondition(registered["weclaw"]?["command"] as? String == cli.path)
-        let invalid = Data("{broken".utf8)
-        try invalid.write(to: marketFile)
-        do { _ = try AgentMCPInstaller.install(.chatGPT, home: home, app: app); preconditionFailure("replaced invalid JSON") }
-        catch AgentInstallError.invalidConfig {}
-        let retainedInvalid = try Data(contentsOf: marketFile)
-        precondition(retainedInvalid == invalid)
-        try fm.removeItem(at: marketFile)
-        _ = try AgentMCPInstaller.install(.chatGPT, home: home, app: app)
+        let bundled = URL(fileURLWithPath: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex")
+        if fm.isExecutableFile(atPath: bundled.path) {
+            let config = home.appending(path: ".codex/config.toml")
+            try fm.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let originalTOML = Data("# keep this comment\nmodel = \"test\"\n[mcp_servers.other]\ncommand = \"/usr/bin/true\"\n".utf8)
+            try originalTOML.write(to: config)
+            let note = try AgentMCPInstaller.install(.chatGPT, home: home, app: app, codexCLI: bundled)
+            precondition(note.contains("MCP 服务器"))
+            let merged = try String(contentsOf: config, encoding: .utf8)
+            precondition(merged.contains("# keep this comment") && merged.contains("[mcp_servers.other]"))
+            precondition(merged.contains("[mcp_servers.weclaw]") && merged.contains(cli.path))
+            _ = try AgentMCPInstaller.install(.chatGPT, home: home, app: app, codexCLI: bundled)
+            let backups = try fm.contentsOfDirectory(atPath: config.deletingLastPathComponent().path)
+                .filter { $0.hasPrefix("config.toml.weclaw-backup-") }
+            precondition(backups.count == 1)
+            let conflict = Data("[mcp_servers.weclaw]\ncommand = \"/usr/bin/true\"\n".utf8)
+            try conflict.write(to: config)
+            do {
+                _ = try AgentMCPInstaller.install(.chatGPT, home: home, app: app, codexCLI: bundled)
+                preconditionFailure("Overwrote a native MCP conflict")
+            } catch AgentInstallError.conflict {}
+            let persisted = try Data(contentsOf: config)
+            precondition(persisted == conflict)
+        }
+        precondition(!fm.fileExists(atPath: home.appending(path: ".agents/plugins/marketplace.json").path))
         precondition(!fm.fileExists(atPath: home.appending(path: ".t3").path))
+        let prompt = AgentMCPInstaller.installationPrompt(app: app)
+        precondition(prompt.contains(AgentMCPInstaller.configSnippet(app: app)))
+        precondition(prompt.contains("tools/list") && prompt.contains("不发送微信消息"))
         print("Four-agent installer checks passed")
     }
 }
