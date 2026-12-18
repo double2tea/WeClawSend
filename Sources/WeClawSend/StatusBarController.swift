@@ -1017,7 +1017,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         guard event.keyCode == 49 else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard flags.isEmpty || flags == .function else { return false }
-        if model.showsServices || model.pendingSendSelection != nil { return false }
+        if model.showsServices || model.showsInbox || model.pendingSendSelection != nil { return false }
         toggleQueueQuickLook()
         return true
     }

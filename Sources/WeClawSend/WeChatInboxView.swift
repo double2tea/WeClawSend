@@ -1,3 +1,5 @@
+import AppKit
+import QuickLook
 import SwiftUI
 
 struct WeChatInboxView: View {
@@ -6,31 +8,40 @@ struct WeChatInboxView: View {
     @State private var filter: Filter = .all
     @State private var category: InboxDisplayCategory?
     @FocusState private var searchFocused: Bool
+    @State private var missingCopies: Set<String> = []
+    @State private var previewURL: URL?
+    @State private var checkGeneration = 0
 
     private enum Filter: String, CaseIterable {
-        case all = "全部", saved = "已保存", pending = "待处理", failed = "失败"
-
-        func includes(_ item: WeChatInboxItem) -> Bool {
-            switch self {
-            case .all: true
-            case .saved: item.saved
-            case .pending: !item.saved && item.failure == nil
-            case .failed: item.failure != nil
-            }
-        }
+        case all = "全部", saved = "已保存", pending = "等待下载", failed = "需处理"
     }
 
-    private var visibleItems: [WeChatInboxItem] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return model.inboxItems.filter { item in
-            filter.includes(item)
-                && (category.map { $0 == InboxDisplayCategory(item) } ?? true)
-                && (term.isEmpty || item.name.localizedStandardContains(term))
-        }
+    private struct Filters: Hashable {
+        let query: String
+        let filter: Filter
+        let category: InboxDisplayCategory?
+    }
+
+    private struct CopyCheck: Equatable {
+        let savedIDs: [String]
+        let generation: Int
+    }
+
+    private var scope: Filters {
+        Filters(query: query.trimmingCharacters(in: .whitespacesAndNewlines), filter: filter, category: category)
     }
 
     var body: some View {
-        let items = visibleItems
+        let filters = scope
+        let matching = model.inboxItems.filter { item in
+            (filters.category.map { $0 == InboxDisplayCategory(item) } ?? true)
+                && (filters.query.isEmpty || item.name.localizedStandardContains(filters.query))
+        }
+        let groups = Dictionary(grouping: matching) { item in
+            if missingCopies.contains(item.id) || item.failure != nil { return Filter.failed }
+            return item.saved ? .saved : .pending
+        }
+        let items = filter == .all ? matching : groups[filter, default: []]
         return VStack(spacing: 0) {
             header
             Divider()
@@ -39,75 +50,95 @@ struct WeChatInboxView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 11)
             if !model.inboxItems.isEmpty {
-                searchControls
+                searchControls(matchingCount: matching.count, counts: groups.mapValues(\.count))
                     .padding(.horizontal, Brand.pageInset)
                     .padding(.bottom, 8)
             }
             contentList(items)
+                .id(filters)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider().opacity(0.4)
             footer(visibleCount: items.count)
         }
+        .quickLookPreview($previewURL)
+        .task(id: CopyCheck(savedIDs: model.inboxItems.filter(\.saved).map(\.id), generation: checkGeneration)) {
+            await checkLocalCopies()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            checkGeneration += 1
+        }
+    }
+
+    private func checkLocalCopies() async {
+        let ids = await model.missingInboxCopies(in: model.inboxItems)
+        if !Task.isCancelled { missingCopies = ids }
     }
 
     private var header: some View {
         PanelPageHeader(title: "微信收件箱", back: { model.showsInbox = false }) {
             StatusChip(kind: statusChipKind, text: statusChipText)
+            Button(action: model.openInboxFolder) {
+                Label("打开保存目录", systemImage: "folder")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+            .help("打开保存目录")
+            .accessibilityLabel("打开保存目录")
         }
     }
 
     private var controlCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "tray")
-                        .font(.system(size: 10.5, weight: .medium))
+            HStack(spacing: 8) {
+                Image(systemName: "tray")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(Color.primary.opacity(0.05)))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("在本机收件")
+                        .font(.system(size: 11.5, weight: .medium))
+                    Text(model.inboxConnectionNotice ?? (model.inboxEnabled ? "附件直接保存在这台 Mac" : "暂停接收新附件，已保存附件仍保留"))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(Color.primary.opacity(0.05)))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("在本机收件")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Text(model.inboxConnectionNotice ?? "附件直接保存在这台 Mac")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Toggle("", isOn: Binding(
-                        get: { model.inboxEnabled },
-                        set: { model.setInboxEnabled($0) }
-                    ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .tint(Brand.controlAccent)
-                        .accessibilityLabel("在本机收件")
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 8)
+                Toggle("", isOn: Binding(
+                    get: { model.inboxEnabled },
+                    set: { model.setInboxEnabled($0) }
+                ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(Brand.controlAccent)
+                    .accessibilityLabel("在本机收件")
+            }
 
-                if !model.weChatStatus.isOnline {
-                    Divider().opacity(0.35)
-                    HStack(spacing: 8) {
-                        Text("需先扫码登录微信后才能收件")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 6)
-                        Button("扫码登录") {
-                            model.showsInbox = false
-                            model.showsServices = true
-                            model.beginWeChatLogin()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Brand.controlAccent)
-                        .controlSize(.small)
+            if !model.weChatStatus.isOnline {
+                Divider().opacity(0.35)
+                HStack(spacing: 8) {
+                    Text("需先扫码登录微信后才能收件")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 6)
+                    Button("扫码登录") {
+                        model.showsInbox = false
+                        model.showsServices = true
+                        model.beginWeChatLogin()
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Brand.controlAccent)
+                    .controlSize(.small)
                 }
+            }
         }
         .padding(.horizontal, 2)
         .padding(.vertical, 3)
     }
 
-    private var searchControls: some View {
+    private func searchControls(matchingCount: Int, counts: [Filter: Int]) -> some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
@@ -153,7 +184,8 @@ struct WeChatInboxView: View {
             }
             Picker("按状态筛选", selection: $filter) {
                 ForEach(Filter.allCases, id: \.self) { option in
-                    Text(option.rawValue).tag(option)
+                    let count = option == .all ? matchingCount : counts[option, default: 0]
+                    Text("\(option.rawValue) \(count)").tag(option)
                 }
             }
             .labelsHidden()
@@ -231,11 +263,12 @@ struct WeChatInboxView: View {
     }
 
     private func inboxRow(_ item: WeChatInboxItem) -> some View {
-        HStack(spacing: 10) {
+        let missing = missingCopies.contains(item.id)
+        return HStack(spacing: 10) {
             Image(systemName: InboxDisplayCategory(item).symbol)
                 .accessibilityHidden(true)
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(item.failure != nil ? Brand.danger : .secondary)
+                .foregroundStyle(item.failure != nil || missing ? Brand.danger : .secondary)
                 .frame(width: 26, height: 26)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -258,8 +291,8 @@ struct WeChatInboxView: View {
                         .foregroundStyle(.secondary)
                         .help(item.date.formatted(date: .long, time: .standard))
                         .accessibilityLabel("收件时间：\(item.date.formatted(date: .long, time: .shortened))")
-                    Text(itemSubtitle(item))
-                        .foregroundStyle(item.failure != nil ? Brand.danger : .secondary)
+                    Text(itemSubtitle(item, missing: missing))
+                        .foregroundStyle(item.failure != nil || missing ? Brand.danger : .secondary)
                         .lineLimit(2)
                 }
                 .font(.system(size: 11))
@@ -267,10 +300,21 @@ struct WeChatInboxView: View {
 
             Spacer(minLength: 6)
 
-            if item.saved {
-                HStack(spacing: 3) {
+            if item.saved, !missing {
+                HStack(spacing: 2) {
+                    Button {
+                        previewURL = model.inboxFileForAction(item)
+                        if previewURL == nil { checkGeneration += 1 }
+                    } label: {
+                        Image(systemName: "eye")
+                    }
+                    .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+                    .help("快速查看附件")
+                    .accessibilityLabel("快速查看附件")
+
                     Button {
                         model.revealInboxItem(item)
+                        checkGeneration += 1
                     } label: {
                         Label("定位", systemImage: "folder")
                             .labelStyle(.iconOnly)
@@ -282,11 +326,12 @@ struct WeChatInboxView: View {
                     if model.shelfEnabled {
                         Button {
                             model.addInboxItemToBasket(item)
+                            checkGeneration += 1
                         } label: {
                             Label("入篮", systemImage: "tray.and.arrow.down")
                         }
-                        .buttonStyle(PanelActionStyle(role: .quiet))
-                        .help("放入文件篮，不发送")
+                        .buttonStyle(PanelActionStyle(role: .tonal))
+                        .help("放入最近的文件篮，不发送")
                         .accessibilityLabel("放入文件篮")
                     }
                 }
@@ -297,7 +342,7 @@ struct WeChatInboxView: View {
                     Label("重试", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(PanelActionStyle(role: .warning))
-                .disabled(!model.inboxEnabled)
+                .disabled(!model.inboxEnabled || !model.weChatStatus.isOnline)
             } else if model.inboxDownloadingID == item.id {
                 ProgressView()
                     .controlSize(.mini)
@@ -312,7 +357,7 @@ struct WeChatInboxView: View {
     }
 
     private func footer(visibleCount: Int) -> some View {
-        let savedCount = model.inboxItems.filter(\.saved).count
+        let savedCount = model.inboxItems.count { $0.saved && !missingCopies.contains($0.id) }
         let isFiltering = filter != .all || category != nil || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let summary = if model.inboxItems.isEmpty {
             "保存在本机"
@@ -326,7 +371,7 @@ struct WeChatInboxView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             Spacer()
-            Text("不自动转发或打开")
+            Text("附件只保存在本机")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
@@ -336,16 +381,19 @@ struct WeChatInboxView: View {
 
     private var statusChipKind: StatusChip.Kind {
         if !model.weChatStatus.isOnline { return .offline }
-        if model.inboxEnabled { return .ready }
+        if model.inboxEnabled, model.inboxConnectionNotice == nil { return .ready }
         return .checking
     }
 
     private var statusChipText: String {
         if !model.weChatStatus.isOnline { return "未登录" }
-        return model.inboxEnabled ? "收件中" : "已暂停"
+        if !model.inboxEnabled { return "已暂停" }
+        if model.inboxDownloadingID != nil { return "下载中" }
+        return model.inboxConnectionNotice == nil ? "接收已开启" : "等待连接"
     }
 
-    private func itemSubtitle(_ item: WeChatInboxItem) -> String {
+    private func itemSubtitle(_ item: WeChatInboxItem, missing: Bool) -> String {
+        if missing { return "本机副本不存在，请重新发送附件" }
         if let failure = item.failure { return failure }
         var parts = [InboxDisplayCategory(item).rawValue]
         if let expectedSize = item.expectedSize, expectedSize > 0 {

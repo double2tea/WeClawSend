@@ -220,19 +220,20 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 Button {
                     model.queueHoverSelection = nil
+                    model.queueSelection = nil
                     model.showsInbox = true
                 } label: {
-                    toolbarIcon("tray")
+                    Label("收件箱", systemImage: "tray")
                         .overlay(alignment: .topTrailing) {
                             if let indicatorColor = inboxIndicatorColor {
                                 Circle()
                                     .fill(indicatorColor)
                                     .frame(width: 6, height: 6)
-                                    .offset(x: -2, y: 2)
+                                    .offset(x: 4, y: -2)
                             }
                         }
                 }
-                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+                .buttonStyle(PanelActionStyle(role: .tonal))
                 .help("微信收件箱")
                 .accessibilityLabel("微信收件箱")
                 .accessibilityValue(inboxIndicatorColor != nil ? "有附件下载失败" : "")
@@ -613,8 +614,9 @@ struct ContentView: View {
         let isSelected = transferFilter == filter
         let isHovered = hoveredTransferFilter == filter
         return Button {
-            model.queueHoverSelection = nil
             guard transferFilter != filter else { return }
+            model.queueHoverSelection = nil
+            model.queueSelection = nil
             withAnimation(reduceMotion ? nil : Brand.Motion.page) {
                 transferFilter = filter
             }

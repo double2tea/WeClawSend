@@ -1325,39 +1325,70 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func missingInboxCopies(in items: [WeChatInboxItem]) async -> Set<String> {
+        let store = weChatInbox
+        return await Task.detached(priority: .utility) {
+            Set(items.lazy.filter { $0.saved && store.availableFileURL($0) == nil }.map(\.id))
+        }.value
+    }
+
     func retryInboxItem(_ item: WeChatInboxItem) {
-        guard inboxEnabled, let fresh = weChatInbox.items().first(where: { $0.id == item.id }),
-              !fresh.saved, fresh.failure != nil, fresh.reference != nil else { return }
-        var pending = fresh
-        pending.resetDownloadRetry()
+        Task { [weak self] in
+            guard let self else { return }
+            let account = await runtime.weChat.accountID()
+            guard inboxEnabled, weChatStatus.isOnline else {
+                showTransientNotice("请连接微信并恢复收件后再重试")
+                return
+            }
+            guard item.account == account else {
+                showTransientNotice("请使用收到该附件时的微信连接，或请对方重新发送")
+                return
+            }
+            guard var pending = weChatInbox.item(id: item.id), !pending.saved,
+                  pending.failure != nil, pending.reference != nil else { return }
+            pending.resetDownloadRetry()
+            do {
+                try weChatInbox.write(pending)
+                if let index = inboxItems.firstIndex(where: { $0.id == pending.id }) {
+                    inboxItems[index] = pending
+                }
+            } catch {
+                presentedError = "无法更新本机收件箱"
+            }
+        }
+    }
+
+    func inboxFileForAction(_ item: WeChatInboxItem) -> URL? {
+        guard let url = weChatInbox.availableFileURL(item) else {
+            presentedError = "本机副本已被移动或删除。如需恢复，请重新发送附件。"
+            return nil
+        }
+        return url
+    }
+
+    func openInboxFolder() {
         do {
-            try weChatInbox.write(pending)
-            inboxItems = weChatInbox.items()
+            try FileManager.default.createDirectory(at: weChatInbox.root, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            if !NSWorkspace.shared.open(weChatInbox.root) {
+                presentedError = "无法在 Finder 中打开收件箱目录"
+            }
         } catch {
-            presentedError = "无法更新本机收件箱"
+            presentedError = "无法在本机创建收件箱目录"
         }
     }
 
     func revealInboxItem(_ item: WeChatInboxItem) {
-        let url = weChatInbox.fileURL(item)
-        guard item.saved, FileManager.default.fileExists(atPath: url.path) else {
-            presentedError = "本机副本已被移动或删除"
-            return
-        }
+        guard let url = inboxFileForAction(item) else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     func addInboxItemToBasket(_ item: WeChatInboxItem) {
-        let url = weChatInbox.fileURL(item)
-        guard shelfEnabled, item.saved,
-              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
-            presentedError = "请启用文件篮，并确认本机副本仍存在"
-            return
-        }
+        guard shelfEnabled, let url = inboxFileForAction(item) else { return }
         let basket = fileBaskets.recentBasketID.flatMap { fileBaskets.basket(id: $0) } ?? fileBaskets.createBasket()
         let count = basket.add(urls: [url])
         fileBaskets.markRecent(id: basket.id)
-        showTransientNotice(count > 0 ? "已放入文件篮" : "文件已在文件篮中")
+        showTransientNotice(count > 0 ? "已放入「\(basket.title)」" : "已在「\(basket.title)」中")
     }
 
     @discardableResult
@@ -1618,10 +1649,21 @@ final class AppModel: ObservableObject {
         send(urls: urls)
     }
 
+    private var pendingEnqueuePaths: [String: Int] = [:]
+
     private func enqueue(_ requests: [SendRequest]) {
         for request in requests {
+            let path = URL(fileURLWithPath: request.filePath).standardizedFileURL.path
+            pendingEnqueuePaths[path, default: 0] += 1
             Task { [weak self] in
                 guard let self else { return }
+                defer {
+                    if let count = pendingEnqueuePaths[path], count > 1 {
+                        pendingEnqueuePaths[path] = count - 1
+                    } else {
+                        pendingEnqueuePaths.removeValue(forKey: path)
+                    }
+                }
                 do {
                     _ = try await runtime.coordinator.send(request)
                 } catch {
@@ -1723,11 +1765,11 @@ final class AppModel: ObservableObject {
     func clearTransfers(ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         let removedRecords = recentTransfers.filter { ids.contains($0.id) && $0.isTerminal }
-        removedRecords.forEach { record in
-            FileBasketArchiver.cleanup(record.fileURL)
-        }
         recentTransfers.removeAll { ids.contains($0.id) && $0.isTerminal }
-        removedRecords.forEach { cleanupManagedBasketArtifactIfUnreferenced($0.fileURL) }
+        removedRecords.forEach {
+            cleanupUnreferencedSendArchive($0.fileURL)
+            cleanupManagedBasketArtifactIfUnreferenced($0.fileURL)
+        }
         retriedTransferIDs.subtract(ids)
         pruneQueueSelection()
         persistTransfers()
@@ -2271,7 +2313,7 @@ final class AppModel: ObservableObject {
                     insertTransfer(record)
                     persistTransfers()
                     resolveContextRefresh(for: record.id)
-                    noteSendResultForNotification(success: false, record: record)
+                    if !record.isCancelled { noteSendResultForNotification(success: false, record: record) }
                 }
             }
         }
@@ -2357,11 +2399,13 @@ final class AppModel: ObservableObject {
         var removedArtifactURLs: [URL] = []
         recentTransfers.removeAll { transfer in
             guard transfer.isTerminal, !retainedIDs.contains(transfer.id) else { return false }
-            FileBasketArchiver.cleanup(transfer.fileURL)
             removedArtifactURLs.append(transfer.fileURL)
             return true
         }
-        removedArtifactURLs.forEach(cleanupManagedBasketArtifactIfUnreferenced)
+        removedArtifactURLs.forEach {
+            cleanupUnreferencedSendArchive($0)
+            cleanupManagedBasketArtifactIfUnreferenced($0)
+        }
         retriedTransferIDs.formIntersection(recentTransfers.map(\.id))
     }
 
@@ -2476,6 +2520,17 @@ final class AppModel: ObservableObject {
         guard let data = try? JSONEncoder().encode(finished) else { return }
         UserDefaults.standard.set(data, forKey: recentTransfersKey)
         UserDefaults.standard.removeObject(forKey: legacyRecentTransferKey)
+    }
+
+    private func cleanupUnreferencedSendArchive(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        guard hasLoadedScheduledSends, pendingEnqueuePaths[path] == nil,
+              !recentTransfers.contains(where: { $0.status != .sent && $0.fileURL.standardizedFileURL.path == path }),
+              !scheduledSends.contains(where: { plan in
+                  (plan.status == .scheduled || plan.status == .sending || plan.status == .needsAttention)
+                      && plan.items.contains { $0.fileURL.standardizedFileURL.path == path }
+              }) else { return }
+        FileBasketArchiver.cleanup(url)
     }
 
     func cleanupManagedBasketArtifactIfUnreferenced(_ url: URL) {

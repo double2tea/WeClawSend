@@ -265,6 +265,23 @@ struct WeChatInboxStore: Sendable {
         directory(item.id).appending(path: "Files", directoryHint: .isDirectory).appending(path: item.name)
     }
 
+    func availableFileURL(_ item: WeChatInboxItem) -> URL? {
+        guard item.saved, Self.validID(item.id), !item.name.isEmpty,
+              Self.safeName(item.name, fallback: "") == item.name else { return nil }
+        let url = fileURL(item)
+        let expected = root.resolvingSymlinksInPath()
+            .appending(path: item.id, directoryHint: .isDirectory)
+            .appending(path: "Files", directoryHint: .isDirectory)
+            .appending(path: item.name)
+        guard url.resolvingSymlinksInPath().standardizedFileURL == expected.standardizedFileURL,
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+        return url
+    }
+
+    private static func validID(_ id: String) -> Bool {
+        id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
     static func safeName(_ raw: String?, fallback: String) -> String {
         let base = raw?.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init) ?? ""
         let clean = String(base.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
@@ -302,17 +319,19 @@ struct WeChatInboxStore: Sendable {
         }
     }
 
+    func item(id: String) -> WeChatInboxItem? {
+        guard Self.validID(id),
+              let data = try? Data(contentsOf: metadata(id)),
+              let item = try? JSONDecoder().decode(WeChatInboxItem.self, from: data),
+              item.id == id, Self.safeName(item.name, fallback: "") == item.name, !item.name.isEmpty
+        else { return nil }
+        return item
+    }
+
     func items() -> [WeChatInboxItem] {
         ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
-            .compactMap { url in
-                let id = url.lastPathComponent
-                guard id.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-                      let data = try? Data(contentsOf: metadata(id)),
-                      let item = try? JSONDecoder().decode(WeChatInboxItem.self, from: data),
-                      item.id == id, Self.safeName(item.name, fallback: "") == item.name, !item.name.isEmpty
-                else { return nil }
-                return item
-            }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
+            .compactMap { item(id: $0.lastPathComponent) }
+            .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
     }
 
     func write(_ item: WeChatInboxItem) throws {

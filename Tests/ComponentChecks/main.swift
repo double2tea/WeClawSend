@@ -2172,6 +2172,25 @@ precondition(inboxEntries.contains { $0.kind == 3 && $0.name.hasSuffix(".silk") 
 precondition(inboxEntries.contains { $0.name == "missing.pdf" && $0.failure != nil })
 precondition(inboxEntries.allSatisfy { !$0.saved })
 precondition(WeChatInboxStore.safeName("../../.hidden", fallback: "safe.bin") == "safe.bin")
+// A missing saved copy is not usable; the inbox never previews a substituted symlink.
+do {
+    var copy = inboxSameName[1]
+    copy.saved = true
+    let file = inboxCheck.fileURL(copy)
+    precondition(inboxCheck.availableFileURL(copy) == nil)
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("copy".utf8).write(to: file)
+    precondition(inboxCheck.availableFileURL(copy) == file)
+    try inboxCheck.write(copy)
+    precondition(inboxCheck.item(id: copy.id) == copy)
+    try FileManager.default.removeItem(at: file)
+    let external = inboxCheckRoot.appending(path: "outside.txt")
+    try Data("outside".utf8).write(to: external)
+    try FileManager.default.createSymbolicLink(at: file, withDestinationURL: external)
+    precondition(inboxCheck.availableFileURL(copy) == nil)
+    try FileManager.default.removeItem(at: file)
+    try inboxCheck.write(inboxSameName[1])
+}
 // Transient failures survive relaunch and do not stall a different queued item.
 let retryNow = Date(timeIntervalSince1970: 1_800_000_000)
 var inboxRetry = inboxSameName[0]
