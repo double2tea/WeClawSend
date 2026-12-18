@@ -96,6 +96,7 @@ struct WeChatInboxView: View {
             .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
             .help("打开保存目录")
             .accessibilityLabel("打开保存目录")
+            PanelMoreMenu(model: model)
         }
     }
 

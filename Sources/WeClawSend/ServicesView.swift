@@ -20,18 +20,15 @@ struct ServicesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelPageHeader(title: "设置", back: { model.showsServices = false }) { EmptyView() }
-            Divider().opacity(0.45)
-            HStack(spacing: 0) {
-                sidebar
-                Divider().opacity(0.55)
-                VStack(spacing: 0) {
-                    detailHeader
-                    settingsContent
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
+            PanelPageHeader(title: "设置", subtitle: page.subtitle, back: { model.showsServices = false }) {
+                versionLabel
+                refreshButton
+                PanelMoreMenu(model: model)
             }
+            Divider().opacity(0.45)
+            settingsTabs
+            settingsContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear {
             model.refreshLaunchAtLogin()
@@ -47,96 +44,60 @@ struct ServicesView: View {
         }
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            ForEach(WeClawSettingsPage.Group.allCases) { group in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(group.rawValue)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 9)
-                        .padding(.bottom, 2)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(group.pages) { option in
-                        sidebarButton(option)
-                    }
-                }
-            }
-            Spacer(minLength: 4)
-            footer
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 14)
-        .frame(width: 112)
-        .frame(maxHeight: .infinity)
-        .background(Brand.surface.opacity(0.50))
-    }
-
-    private func sidebarButton(_ option: WeClawSettingsPage) -> some View {
-        let selected = page == option
-        return Button {
-            model.settingsPage = option
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: option.systemImage)
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 15)
-                    .accessibilityHidden(true)
-                Text(option.title)
-                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                Spacer(minLength: 1)
-            }
-            .foregroundStyle(selected ? Color.primary : Color.secondary)
-            .padding(.horizontal, 9)
-            .frame(height: 31, alignment: .leading)
-            .background {
-                if selected || hoveredPage == option {
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(selected ? Brand.tabPillFill : Color.primary.opacity(0.05))
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            if hovering { hoveredPage = option }
-            else if hoveredPage == option { hoveredPage = nil }
-        }
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var detailHeader: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(page.title)
-                    .font(.system(size: 20, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(page.subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
-            if page == .connection || page == .integrations || page == .application {
+    private var settingsTabs: some View {
+        HStack(spacing: 1) {
+            ForEach(WeClawSettingsPage.allCases) { option in
+                let selected = page == option
                 Button {
-                    Task {
-                        if page == .application {
-                            await model.refreshAllUpdateStatuses(forceRefresh: true)
-                        } else {
-                            await model.refreshServices()
-                        }
-                    }
+                    model.settingsPage = option
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    Text(option.title)
+                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .fixedSize()
+                        .frame(maxWidth: .infinity, minHeight: 31)
+                        .background {
+                            if selected || hoveredPage == option {
+                                RoundedRectangle(cornerRadius: 7)
+                                    .fill(selected ? Brand.tabPillFill : Color.primary.opacity(0.05))
+                            }
+                        }
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
-                .help(page == .application ? "刷新更新状态" : "刷新连接状态")
-                .accessibilityLabel(page == .application ? "刷新更新状态" : "刷新连接状态")
+                .buttonStyle(.plain)
+                .help(option.subtitle)
+                .onHover { hovering in
+                    if hovering { hoveredPage = option }
+                    else if hoveredPage == option { hoveredPage = nil }
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 17)
-        .padding(.top, 14)
-        .padding(.bottom, 11)
+        .padding(3)
+        .background(Brand.surface, in: RoundedRectangle(cornerRadius: Brand.radiusControl))
+        .padding(.horizontal, Brand.pageInset)
+        .padding(.top, 10)
+        .padding(.bottom, 5)
+    }
+
+    @ViewBuilder
+    private var refreshButton: some View {
+        if page == .connection || page == .integrations || page == .application {
+            Button {
+                Task {
+                    if page == .application {
+                        await model.refreshAllUpdateStatuses(forceRefresh: true)
+                    } else {
+                        await model.refreshServices()
+                    }
+                }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+            .help(page == .application ? "刷新更新状态" : "刷新连接状态")
+            .accessibilityLabel(page == .application ? "刷新更新状态" : "刷新连接状态")
+        }
     }
 
     @ViewBuilder
@@ -167,13 +128,12 @@ struct ServicesView: View {
                         appBehaviorSection
                         updatesSection
                         feedbackSection
-                        quitSection
                     case .conversion:
                         EmptyView()
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 1)
+                .padding(.horizontal, Brand.pageInset)
+                .padding(.top, 6)
                 .padding(.bottom, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -723,7 +683,7 @@ struct ServicesView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("微信 MCP")
                             .font(.system(size: 12, weight: .semibold))
-                        Text("读取本机收件箱；待发送文件默认放进文件篮")
+                        Text("读取收件箱，默认将待发文件放入文件篮")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
@@ -864,10 +824,7 @@ struct ServicesView: View {
         VStack(alignment: .leading, spacing: 8) {
             compactCard {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("文件篮与刘海投递")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 6)
+                    settingsHeading("文件篮与刘海投递")
 
                     settingRow(
                         icon: "tray.full",
@@ -929,15 +886,12 @@ struct ServicesView: View {
 
             compactCard {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Finder 右键与快捷键")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 6)
+                    settingsHeading("Finder 右键与快捷键")
 
                     finderShortcutRow(
                         icon: "paperplane",
                         title: "立即发送所选文件",
-                        subtitle: "Finder 右键「服务」或使用全局快捷键",
+                        subtitle: "Finder「服务」或全局快捷键",
                         shortcut: model.finderSendShortcut,
                         defaultShortcut: .finderSendDefault,
                         isEnabled: Binding(
@@ -954,7 +908,7 @@ struct ServicesView: View {
                         icon: "tray.and.arrow.down",
                         title: "放入最近文件篮",
                         subtitle: model.shelfEnabled
-                            ? "Finder 右键「服务」或使用全局快捷键"
+                            ? "Finder「服务」或全局快捷键"
                             : "启用文件篮后可使用",
                         shortcut: model.finderBasketShortcut,
                         defaultShortcut: .finderBasketDefault,
@@ -993,10 +947,7 @@ struct ServicesView: View {
             if model.shelfEnabled {
                 compactCard {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("唤出与窗口行为")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.bottom, 6)
+                        settingsHeading("唤出与窗口行为")
 
                         shelfShortcutSettingRow
 
@@ -1222,10 +1173,7 @@ struct ServicesView: View {
     private var feedbackSection: some View {
         compactCard {
             VStack(alignment: .leading, spacing: 0) {
-                Text("帮助与反馈")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 6)
+                settingsHeading("帮助与反馈")
 
                 integrationActionRow(
                     icon: "globe",
@@ -1258,20 +1206,11 @@ struct ServicesView: View {
         }
     }
 
-    private var quitSection: some View {
-        HStack {
-            Spacer()
-            Button("退出 WeClaw Send") { model.quit() }
-                .buttonStyle(PanelActionStyle(role: .quiet))
-        }
-    }
-
-    private var footer: some View {
+    private var versionLabel: some View {
         Text("v\(model.appVersion)")
-            .font(.system(size: 9.5))
+            .font(.system(size: 11))
             .foregroundStyle(.secondary)
-            .lineLimit(2)
-            .padding(.horizontal, 4)
+            .lineLimit(1)
             .help("版本 \(model.appVersion)")
             .onTapGesture(count: 2) {
                 guard NSEvent.modifierFlags.contains(.option) else { return }
@@ -1283,13 +1222,18 @@ struct ServicesView: View {
         Divider().opacity(0.4).padding(.vertical, 6)
     }
 
+    private func settingsHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11.5, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 8)
+    }
+
     private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         compactCard {
             VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, 8)
+                settingsHeading(title)
                 content()
             }
         }

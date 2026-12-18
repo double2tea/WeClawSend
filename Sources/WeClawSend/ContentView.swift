@@ -61,8 +61,7 @@ struct ContentView: View {
                     .animation(reduceMotion ? nil : Brand.Motion.page, value: model.pendingSendSelection)
             }
         }
-        .frame(width: model.showsServices && !model.showsInbox ? Brand.settingsWidth : Brand.panelWidth,
-               height: Brand.panelHeight)
+        .frame(width: Brand.panelWidth, height: Brand.panelHeight)
         .background(Brand.panelSurface)
         .overlay(alignment: .top) {
             if let notice = model.transientNotice {
@@ -224,18 +223,18 @@ struct ContentView: View {
                     model.queueSelection = nil
                     model.showsInbox = true
                 } label: {
-                    Label("收件箱", systemImage: "tray")
+                    toolbarIcon("tray")
                         .overlay(alignment: .topTrailing) {
                             if let indicatorColor = inboxIndicatorColor {
                                 Circle()
                                     .fill(indicatorColor)
                                     .frame(width: 6, height: 6)
-                                    .offset(x: 4, y: -2)
+                                    .offset(x: -2, y: 2)
                             }
                         }
                 }
-                .buttonStyle(PanelActionStyle(role: .tonal))
-                .help(model.inboxStorageNotice ?? "微信收件箱")
+                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+                .help(model.inboxStorageNotice.map { "微信收件箱 · " + $0 } ?? "微信收件箱")
                 .accessibilityLabel("微信收件箱")
                 .accessibilityValue(model.inboxStorageNotice ?? (inboxIndicatorColor != nil ? "有附件下载失败" : ""))
                 if model.shelfEnabled {
@@ -338,7 +337,7 @@ struct ContentView: View {
                     model.queueHoverSelection = nil
                     model.openSettings()
                 } label: {
-                    toolbarIcon("ellipsis")
+                    toolbarIcon("gearshape")
                         .overlay(alignment: .topTrailing) {
                             if model.hasAppUpdate {
                                 Circle()
@@ -350,7 +349,11 @@ struct ContentView: View {
                 }
                 .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
                 .help("设置")
+                .accessibilityLabel("设置")
+                .keyboardShortcut(",", modifiers: .command)
+                PanelMoreMenu(model: model)
             }
+            .fixedSize()
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
             .background(Brand.surface, in: RoundedRectangle(cornerRadius: 9))
@@ -958,11 +961,44 @@ struct ContentView: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
             Spacer(minLength: 12)
-            DataSafetyHint(isHovered: $isDataSafetyHovered)
-                .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 6) {
+                DataSafetyHint(isHovered: $isDataSafetyHovered)
+                SocialLinksView(appVersion: model.appVersion)
+            }
+            .fixedSize()
         }
         .padding(.horizontal, Brand.pageInset)
-        .frame(height: 35)
+        .frame(height: 40)
+    }
+}
+
+struct PanelMoreMenu: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Menu {
+            if !model.showsServices {
+                Button("设置…", systemImage: "gearshape") {
+                    model.queueHoverSelection = nil
+                    model.openSettings()
+                }
+            }
+            Link("帮助与反馈", destination: Brand.feedbackURL)
+            Divider()
+            Button("退出 WeClaw Send", systemImage: "power", action: model.quit)
+                .keyboardShortcut("q", modifiers: .command)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 29, height: 29)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("更多操作与退出")
+        .accessibilityLabel("更多操作与退出")
     }
 }
 

@@ -67,8 +67,7 @@ enum Brand {
     static let fileAudio = Color.secondary
     static let fileDoc = Color.secondary
 
-    static let panelWidth: CGFloat = 400
-    static let settingsWidth: CGFloat = 530
+    static let panelWidth: CGFloat = 396
     static let panelHeight: CGFloat = 520
     static let pageInset: CGFloat = 16
     static let headerHeight: CGFloat = 50
@@ -250,6 +249,7 @@ extension View {
 /// A common page header for popover destinations.
 struct PanelPageHeader<Trailing: View>: View {
     let title: String
+    var subtitle: String? = nil
     let back: () -> Void
     @ViewBuilder var trailing: () -> Trailing
 
@@ -262,9 +262,17 @@ struct PanelPageHeader<Trailing: View>: View {
             .accessibilityLabel("返回")
             .help("返回发送")
 
-            Text(title)
-                .font(.system(size: 15, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             trailing()
         }
