@@ -35,9 +35,9 @@
     <main id="guide-main">
       <section class="guide-hero section-shell">
         <div>
-          <p class="section-kicker">使用说明</p>
+          <p class="section-kicker">当前稳定版 2.6.2 使用说明</p>
           <h1>从安装到<br>第一次发送</h1>
-          <p>不用命令行。用手机微信扫码后，给 ClawBot 发一条消息完成绑定。</p>
+          <p>不用命令行。扫码后完成会话绑定，或复用这台 Mac 已登录的 OpenClaw。</p>
         </div>
         <div class="quick-card">
           <p>快速开始</p>
@@ -56,8 +56,6 @@
           <a href="#install">安装</a>
           <a href="#first-use">微信登录</a>
           <a href="#send">发送文件</a>
-          <a href="#inbox">收件箱</a>
-          <a href="#mcp">本机 MCP</a>
           <a href="#baskets">文件篮</a>
           <a href="#settings">常用设置</a>
           <a href="#editors-guide">剪辑软件</a>
@@ -73,7 +71,7 @@
             <h2>安装</h2>
             <div class="requirement">
               <b>系统要求</b>
-              <span>macOS 26 或更新 · 根据系统版本选择 Apple 芯片或 Intel</span>
+              <span>macOS 26 或更新 · 已适配 macOS 27 · Apple 芯片 / Intel（仅 26）</span>
             </div>
             <ol class="instruction-list">
               <li><span>1</span><p>下载并打开 <a class="inline-link" href="/dl/dmg"><code>WeClaw-Send.dmg</code></a>；也可以<a class="inline-link" href="/dl/zip">下载 ZIP</a> 后解压。</p></li>
@@ -90,16 +88,20 @@
 
           <section id="first-use">
             <span class="chapter">02</span>
-            <h2>扫码连接微信</h2>
-            <p>在「设置 → 连接」绑定 ClawBot。App 不需要微信网页版，也不依赖 OpenClaw。</p>
+            <h2>选择登录方式</h2>
+            <p>有两种方式：独立扫码，或复用这台 Mac 已登录的 OpenClaw。</p>
+            <div class="guide-media">
+              <img src="/assets/app-settings.png" alt="WeClaw Send 设置页">
+            </div>
+            <h3>独立扫码</h3>
             <ol class="instruction-list">
               <li><span>1</span><p>点击菜单栏纸飞机，打开<strong>设置</strong>，再点击<strong>扫码登录</strong>。</p></li>
               <li><span>2</span><p>使用手机微信扫码并确认。如手机显示配对码，按提示填入并确认。</p></li>
               <li><span>3</span><p>在微信里给 ClawBot 发任意消息。应用取得可发送文件的会话后会显示“已连接”。</p></li>
             </ol>
             <div class="callout callout-blue">
-              <b>从旧版升级</b>
-              <p>若旧版使用 OpenClaw 登录，请重新扫码。若有未完成的旧定时计划，请先在微信核对，只为未发送文件新建计划。</p>
+              <b>复用 OpenClaw</b>
+              <p>在“设置 → 登录方式”选择 OpenClaw。单账号会自动选中，多账号请手动选择。WeClaw Send 只读取当前账号和会话，发送时请保持 OpenClaw 运行。</p>
             </div>
             <div class="callout callout-blue">
               <b>扫码后没有连接</b>
@@ -168,11 +170,6 @@
                 <p>拖动文件真正进入黑色刘海后，可在刘海内直接左右选择并松手，不需向下移入按钮。也可固定为立即发送或放入文件篮，此时只显示贴在刘海下缘的紧凑动作提示；放下后继续显示真实进度和结果。</p>
               </article>
               <article>
-                <span>⇄</span>
-                <h3>快捷转换</h3>
-                <p>底栏点“转换”或右键文件即可按类型提供预设；支持音视频、图片、文档与 PDF 压缩，也可批量转换文件夹。</p>
-              </article>
-              <article>
                 <span>⌘</span>
                 <h3>展开阅读</h3>
                 <p>单选后点顶部按钮或按 <code>⌘Return</code>。文本可搜索编辑，PDF 可滚动缩放，图片可按像素显示。</p>
@@ -185,7 +182,6 @@
             </div>
             <h3>发送规则</h3>
             <ul class="check-list">
-              <li>文件篮内转换生成的媒体、图片、文档和结果文件夹会自动加入当前篮，不会自动发送；普通发送按钮仍按原规则发送全篮。</li>
               <li>仅含普通文件时，“发送”会立即处理当前文件篮中的全部文件。</li>
               <li>包含文件夹或 macOS 包时，按钮会变为“压缩发送”；输入 ZIP 名称后再发送。</li>
               <li>文件篮支持立即发送和延时发送；创建延时计划后保留文件篮内容，计划保存创建时的文件快照。</li>
@@ -197,44 +193,15 @@
               <li>关闭空文件篮会自动删除。外部文件只移除引用；文本便笺和图片便笺在没有其它引用时会从本机删除。</li>
               <li>窗口获得焦点后可按 <code>⌘V</code> 粘贴文件、图片或纯文本。暂不支持符号链接或后台剪贴板历史。</li>
             </ul>
-            <h3>快捷转换与文件夹处理</h3>
-            <ul class="check-list">
-              <li><strong>快捷入口</strong>：选中文件后点击文件篮底部的“转换”按钮展开适用格式面板；也可直接将文件拖到具体格式按钮上立即处理；文件或文件夹右键菜单同样提供适用转换预设。</li>
-              <li><strong>文件夹批量转换</strong>：选中文件夹后，可在面板中勾选“包含子文件夹”；右键转换菜单也可直接选择“仅文件夹内文件”或“包含子文件夹”。扫描仅处理匹配该预设的普通文件，隐藏文件、符号链接与 macOS 包会自动跳过。</li>
-              <li><strong>保留目录结构与原文件</strong>：转换结果生成在设置的输出目录（或原文件旁）同名独立结果文件夹中（例如 <code>文件夹名-转换结果</code>），保留相对目录层级，重名自动编号；原始文件与目录保持不变，结果文件夹自动加入当前文件篮。</li>
-              <li><strong>队列与进度展示</strong>：转换过程中显示媒体实时处理进度或文档处理状态，逐项列出等待中、转换中、已完成、失败、已取消或未执行；已完成项目可直接在 Finder 中定位。支持随时取消转换，已完成项安全保留。</li>
-            </ul>
             <div class="callout callout-blue">
               <b>文件篮与菜单栏拖入互不影响</b>
               <p>拖到菜单栏纸飞机仍会立即发送。只有拖入文件篮的项目才会暂存，批量发送也只处理当前文件篮。</p>
             </div>
           </section>
 
-          <section id="inbox">
-            <span class="chapter">3.0</span>
-            <h2>微信收件箱</h2>
-            <ol class="instruction-list">
-              <li><span>1</span><p>在「设置 → 收件箱」开启「在本机收件」。</p></li>
-              <li><span>2</span><p>把文件发给已绑定的 ClawBot。回到 Mac 的主面板，点「收件箱」。</p></li>
-              <li><span>3</span><p>用文件名、类型或状态查找附件。点眼睛可快速查看，更多操作里可在 Finder 定位。</p></li>
-            </ol>
-            <p>默认单件上限 512 MiB，可选 128、256、512 MiB 或 1 GiB。更改保存目录只影响之后下载的附件；空间不足会暂停下载，不会自动删除文件。微信没有投递的附件无法补收。</p>
-          </section>
-
-          <section id="mcp">
-            <span class="chapter">3.0</span>
-            <h2>本机 MCP</h2>
-            <p>在「设置 → 集成」配置 ChatGPT 桌面版、Claude Desktop、WorkBuddy 或 Antigravity；其他支持本机 STDIO 的 Agent 可以粘贴安装提示词或手动配置。</p>
-            <p>ChatGPT 桌面版使用原生本机 MCP，不需要插件。网页和手机不使用这份 Mac 本机配置。MCP 默认只把待发送项目放进文件篮；直发默认关闭。</p>
-          </section>
-
           <section id="settings">
             <span class="chapter">05</span>
-            <h2>设置分类</h2>
-            <p>微信：连接、收件箱、发送。工作流：文件篮、转换、监控。管理：集成、应用。</p>
-            <div class="guide-media">
-              <img src="/assets/weclaw-3-settings.png" alt="WeClaw Send 3.0 纵向设置，打开收件箱分类" width="1092" height="1072" loading="lazy">
-            </div>
+            <h2>常用设置</h2>
             <div class="setting-list">
               <article>
                 <h3>登录时自动启动</h3>
@@ -243,10 +210,6 @@
               <article>
                 <h3>.mp4 显示为 .m4v</h3>
                 <p>只改变微信附件的显示名，不修改 Mac 上的原文件。DaVinci 脚本不再单独区分 MP4/M4V 模式。</p>
-              </article>
-              <article>
-                <h3>转换设置与 FFmpeg</h3>
-                <p>独立“转换”设置页提供“预设、视频、音频、图片、文档、输出”分类配置。内置 28 套常用模板，可新建、编辑、复制、删除与启停独立预设。FFmpeg 支持一键自动安装与本机检测；视频预设可选择“保留全部轨道”或“仅音视频”以规避不兼容字幕/数据轨报错；输出位置可选指定文件夹或原文件旁。</p>
               </article>
               <article>
                 <h3>上传时使用系统代理</h3>
@@ -350,7 +313,7 @@
             </details>
             <details>
               <summary>能打开，但发不了</summary>
-              <p>确认设置中显示“已连接”，检查文件是否超过上限。短暂网络中断、超时或上游临时错误会自动重试最多 3 次；若提示会话需要刷新，请给 ClawBot 发一条消息，应用取得新上下文后会自动重试。</p>
+              <p>确认设置中显示“已连接”，检查文件是否超过上限。短暂网络中断、超时或上游临时错误会自动重试最多 3 次；若使用 OpenClaw 登录，确认 OpenClaw 正在运行；若提示会话需要刷新，请给 ClawBot 发一条消息，应用取得新上下文后会自动重试。</p>
             </details>
             <details>
               <summary>发送一直排队</summary>
@@ -369,10 +332,6 @@
               <p>在设置页点“显示路径”确认 <code>WeClawSend_Lua.lua</code> 存在，并彻底重启 Resolve。脚本与 Resolve 需使用同一个 macOS 用户；Resolve 21 及更高版本还需关闭“偏好设置 → 后台任务 → 启用后台渲染”。</p>
             </details>
             <details>
-              <summary>视频转码提示“容器或编码不支持源文件中的轨道”</summary>
-              <p>FFmpeg 默认保留全部视频、音频与字幕数据轨道。若目标容器（如 MP4）不支持源文件中的内嵌字幕或未知传感器数据轨，可在设置 → 转换中编辑该预设，将“轨道”改为“仅音视频”后重试；此选项保留全部音视频并移除字幕和数据轨道，源文件不受影响。</p>
-            </details>
-            <details>
               <summary>文件篮中的文件夹为什么不能立即发送</summary>
               <p>微信附件按文件发送。当前文件篮含文件夹或 macOS 包时，需要先输入名称，应用会将全部项目压缩为一个 ZIP 后发送。</p>
             </details>
@@ -388,7 +347,7 @@
             <ul class="check-list">
               <li>不设开发者自有云端存储，文件通过微信通道发到你自己的 ClawBot。</li>
               <li>独立登录的凭据、偏好和传输记录保存在 <code>~/Library/Application Support/WeClawSend/</code>。</li>
-              <li>收件箱只处理微信实际投递的新附件；即使暂停新收件，已配置的本机 MCP 仍能取得已保存附件的路径。</li>
+              <li>选择 OpenClaw 登录时，只读使用其本机状态目录中的当前账号与会话，不复制或修改 OpenClaw 文件，也不收取微信消息。</li>
               <li>可选本地接口默认关闭，只监听 <code>127.0.0.1:18790</code>，不会向局域网开放。</li>
               <li>普通菜单栏发送不依赖本地接口。</li>
             </ul>
@@ -397,8 +356,8 @@
           <section id="uninstall">
             <span class="chapter">09</span>
             <h2>退出与卸载</h2>
-            <p><strong>退出：</strong>菜单栏纸飞机右键 → 退出，或「设置 → 应用」中退出。</p>
-            <p><strong>卸载：</strong>退出后，把“应用程序”中的 WeClaw Send 移到废纸篓。该操作不会删除用户数据。若要清理收件箱、设置及登录记录，先备份重要附件、核对文件篮引用及自定义保存目录；清除默认数据目录也会移除其中保存的附件。</p>
+            <p><strong>退出：</strong>菜单栏纸飞机 → 设置 → 退出。</p>
+            <p><strong>卸载：</strong>退出后，把“应用程序”中的 WeClaw Send 移到废纸篓。若要同时清除独立登录数据，再删除 <code>~/Library/Application Support/WeClawSend</code>；不会影响 OpenClaw 的本机数据。</p>
           </section>
 
           <section id="feedback">
