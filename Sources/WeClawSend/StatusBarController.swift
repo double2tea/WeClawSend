@@ -302,6 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     func popoverDidShow(_ notification: Notification) {
+        model.setInboxPanelVisible(true)
         makePopoverKey()
     }
 
@@ -310,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     func popoverDidClose(_ notification: Notification) {
+        model.setInboxPanelVisible(false)
         statusItem?.button?.highlight(false)
         model.queueHoverSelection = nil
         model.stopMonitoringServices()

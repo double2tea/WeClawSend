@@ -2298,6 +2298,22 @@ let inboxDays = WeChatInboxDay.groups([
 precondition(inboxDays.count == 2)
 precondition(inboxDays.map { $0.title(now: inboxToday, calendar: inboxCalendar) } == ["今天", "昨天"])
 precondition(inboxDays[0].items.map(\.id) == ["later", "earlier"])
+// Existing inbox rows are quiet on upgrade; an out-of-order attachment
+// remains unread after restart and retry identity is stable.
+do {
+    var legacy = makeInboxDayItem("legacy", .now)
+    var staged = makeInboxDayItem("new", .distantPast)
+    staged.announcesArrival = true
+    var state = InboxReadState()
+    precondition(state.unreadCount([legacy, staged]) == 1)
+    precondition(state.markViewed([legacy, staged]))
+    var relaunched = InboxReadState(viewedIDs: state.viewedIDs)
+    staged.failure = "temporary test error"
+    precondition(relaunched.unreadCount([staged]) == 0)
+    precondition(!relaunched.markViewed([staged]))
+    legacy.announcesArrival = true
+    precondition(relaunched.unreadCount([legacy, staged]) == 1)
+}
 let inboxBadHost = InboundAttachment.Reference(
     fullURL: "https://cdn.weixin.qq.com.example.org/file", query: "unused", key: nil
 )

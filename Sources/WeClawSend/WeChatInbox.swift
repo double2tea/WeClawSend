@@ -147,6 +147,7 @@ struct WeChatInboxItem: Codable, Equatable, Sendable, Identifiable {
     var retryAfter: Date? = nil
     var storageID: UUID? = nil
     var trashedAt: Date? = nil
+    var announcesArrival: Bool? = nil
 
     func isReadyToDownload(for account: String?, now: Date = .now) -> Bool {
         self.account == account && !saved && failure == nil && reference != nil
@@ -272,6 +273,22 @@ struct InboxStorageStatus: Equatable, Sendable {
     var isWarning: Bool { (freeBytes ?? 0) < InboxStoragePaths.warningBytes }
 }
 
+/// Read state is based on stable item IDs, not the remote message timestamp;
+/// retries, app relaunch and out-of-order deliveries don't generate new alerts.
+struct InboxReadState {
+    private(set) var viewedIDs: Set<String> = []
+
+    mutating func markViewed(_ items: [WeChatInboxItem]) -> Bool {
+        let previousCount = viewedIDs.count
+        viewedIDs.formUnion(items.lazy.filter { $0.announcesArrival == true }.map(\.id))
+        return viewedIDs.count != previousCount
+    }
+
+    func unreadCount(_ items: [WeChatInboxItem]) -> Int {
+        items.count { $0.announcesArrival == true && !viewedIDs.contains($0.id) }
+    }
+}
+
 struct WeChatInboxStore: Sendable {
     let paths: InboxStoragePaths
     var root: URL { paths.root }
@@ -333,6 +350,8 @@ struct WeChatInboxStore: Sendable {
                 kind: item.type ?? 4, date: date, reference: media?.media, hexKey: media?.hexKey,
                 expectedSize: media?.length.flatMap(Int.init), expectedMD5: media?.md5
             )
+            // Legacy records intentionally stay silent after the update.
+            record.announcesArrival = true
             if media?.media == nil { record.failure = InboxFailure.invalidMedia.localizedDescription }
             try write(record)
         }

@@ -117,14 +117,23 @@ final class AppModel: ObservableObject {
     ) ?? .defaultLimit
     @Published private(set) var inboxStorageStatus: InboxStorageStatus?
     @Published private(set) var inboxStoragePause: String?
-    @Published private(set) var inboxItems: [WeChatInboxItem] = []
+    @Published private(set) var inboxItems: [WeChatInboxItem] = [] {
+        didSet { refreshInboxUnread() }
+    }
+    @Published private(set) var inboxUnreadCount = 0
+    @Published private(set) var inboxPanelVisible = false
+    private var inboxReadState = InboxReadState(viewedIDs: Set(
+        UserDefaults.standard.stringArray(forKey: AppSettings.weChatInboxViewedIDsKey) ?? []
+    ))
     @Published private(set) var inboxConnectionNotice: String?
     @Published private(set) var hasLoadedInbox = false
     @Published private(set) var inboxDownloadFraction: Double?
     @Published private(set) var inboxDownloadingID: String? {
         didSet { if inboxDownloadFraction != nil { inboxDownloadFraction = nil } }
     }
-    @Published var showsInbox = false
+    @Published var showsInbox = false {
+        didSet { if showsInbox { refreshInboxUnread() } }
+    }
     private var inboxPollTask: Task<Void, Never>?
     private var inboxDownloadTask: Task<Void, Never>?
     private var inboxStorageTask: Task<Void, Never>?
@@ -1425,6 +1434,20 @@ final class AppModel: ObservableObject {
                 self?.inboxDownloadingID = nil
             }
         }
+    }
+
+    func setInboxPanelVisible(_ visible: Bool) {
+        guard inboxPanelVisible != visible else { return }
+        inboxPanelVisible = visible
+        if visible { refreshInboxUnread() }
+    }
+
+    private func refreshInboxUnread() {
+        if inboxPanelVisible, showsInbox, inboxReadState.markViewed(inboxItems) {
+            UserDefaults.standard.set(inboxReadState.viewedIDs.sorted(), forKey: AppSettings.weChatInboxViewedIDsKey)
+        }
+        let count = inboxReadState.unreadCount(inboxItems)
+        if inboxUnreadCount != count { inboxUnreadCount = count }
     }
 
     func missingInboxCopies(in items: [WeChatInboxItem]) async -> Set<String> {

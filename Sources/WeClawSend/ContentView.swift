@@ -241,18 +241,22 @@ struct ContentView: View {
                 } label: {
                     toolbarIcon("tray")
                         .overlay(alignment: .topTrailing) {
-                            if let indicatorColor = inboxIndicatorColor {
+                            if model.inboxUnreadCount > 0 {
+                                InboxArrivalDot(animates: model.inboxPanelVisible && !reduceMotion)
+                                    .offset(x: 0, y: 0)
+                            } else if let indicatorColor = inboxIndicatorColor {
                                 Circle()
                                     .fill(indicatorColor)
                                     .frame(width: 6, height: 6)
                                     .offset(x: -2, y: 2)
+                                    .accessibilityHidden(true)
                             }
                         }
                 }
                 .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
-                .help(model.inboxStorageNotice.map { "微信收件箱 · " + $0 } ?? "微信收件箱")
+                .help(inboxAccessibilityStatus.isEmpty ? "微信收件箱" : "微信收件箱 · " + inboxAccessibilityStatus)
                 .accessibilityLabel("微信收件箱")
-                .accessibilityValue(model.inboxStorageNotice ?? (inboxIndicatorColor != nil ? "有附件下载失败" : ""))
+                .accessibilityValue(inboxAccessibilityStatus)
                 if model.shelfEnabled {
                     Menu {
                         if fileBaskets.baskets.isEmpty {
@@ -441,6 +445,14 @@ struct ContentView: View {
     private var headerStatusColor: Color {
         if case .checking = model.weChatStatus { return .secondary }
         return model.isReady ? Brand.success : Brand.danger
+    }
+
+    private var inboxAccessibilityStatus: String {
+        var info: [String] = []
+        if model.inboxUnreadCount > 0 { info.append("\(model.inboxUnreadCount) 个未查看附件") }
+        if let notice = model.inboxStorageNotice { info.append(notice) }
+        if model.inboxItems.contains(where: { $0.failure != nil }) { info.append("有附件下载失败") }
+        return info.joined(separator: " · ")
     }
 
     private var inboxIndicatorColor: Color? {
@@ -956,6 +968,38 @@ struct ContentView: View {
         }
         .padding(.horizontal, Brand.pageInset)
         .frame(height: 40)
+    }
+}
+
+private struct InboxArrivalDot: View {
+    let animates: Bool
+
+    var body: some View {
+        Group {
+            if animates {
+                TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
+                    let elapsed = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6)
+                    let phase = (1 - cos(elapsed / 2.6 * 2 * .pi)) / 2
+                    dot(phase: phase)
+                }
+            } else {
+                dot(phase: 0)
+            }
+        }
+        .frame(width: 10, height: 10)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func dot(phase: Double) -> some View {
+        ZStack {
+            Circle()
+                .fill(Brand.controlAccent.opacity(0.22 * phase))
+                .frame(width: 7 + 3 * phase, height: 7 + 3 * phase)
+            Circle()
+                .fill(Brand.controlAccent)
+                .frame(width: 6 + phase, height: 6 + phase)
+        }
     }
 }
 
