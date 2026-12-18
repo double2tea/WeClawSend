@@ -78,8 +78,7 @@ private final class AppRuntime: Sendable {
 
 @MainActor
 final class AppModel: ObservableObject {
-    static let maxRecentTransfers = 20
-    static let maxFailedTransfers = 20
+    static let maxHistoryPerOutcome = 20
 
     private enum ShortcutSlot {
         case shelf
@@ -546,16 +545,6 @@ final class AppModel: ObservableObject {
             queuedCount: queuedTransferCount,
             scheduledCount: scheduledSendCount
         )
-    }
-
-    var displayedTransfers: [TransferRecord] {
-        recentTransfers.sorted { lhs, rhs in
-            let lhsPriority = Self.displayPriority(lhs.status)
-            let rhsPriority = Self.displayPriority(rhs.status)
-            if lhsPriority != rhsPriority { return lhsPriority < rhsPriority }
-            if lhs.isTerminal { return lhs.date > rhs.date }
-            return lhs.date < rhs.date
-        }
     }
 
     var hasPendingContextRefresh: Bool {
@@ -2364,22 +2353,10 @@ final class AppModel: ObservableObject {
     private func insertTransfer(_ record: TransferRecord) {
         recentTransfers.removeAll { $0.id == record.id }
         recentTransfers.insert(record, at: 0)
-        var successfulCount = 0
-        var failedCount = 0
+        let retainedIDs = Set(TransferRecord.retainedHistory(recentTransfers, limitPerOutcome: Self.maxHistoryPerOutcome).map(\.id))
         var removedArtifactURLs: [URL] = []
         recentTransfers.removeAll { transfer in
-            let exceedsLimit: Bool
-            switch transfer.status {
-            case .sent:
-                successfulCount += 1
-                exceedsLimit = successfulCount > Self.maxRecentTransfers
-            case .failed:
-                failedCount += 1
-                exceedsLimit = failedCount > Self.maxFailedTransfers
-            case .queued, .sending:
-                exceedsLimit = false
-            }
-            guard exceedsLimit else { return false }
+            guard transfer.isTerminal, !retainedIDs.contains(transfer.id) else { return false }
             FileBasketArchiver.cleanup(transfer.fileURL)
             removedArtifactURLs.append(transfer.fileURL)
             return true
@@ -2494,25 +2471,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private static func displayPriority(_ status: TransferRecord.Status) -> Int {
-        switch status {
-        case .sending: 0
-        case .queued: 1
-        case .failed: 2
-        case .sent: 3
-        }
-    }
-
     private func persistTransfers() {
-        let failed = Array(
-            recentTransfers.filter { $0.status == .failed }
-                .prefix(Self.maxFailedTransfers)
-        )
-        let sent = Array(
-            recentTransfers.filter { $0.status == .sent }
-                .prefix(Self.maxRecentTransfers)
-        )
-        let finished = failed + sent
+        let finished = TransferRecord.retainedHistory(recentTransfers, limitPerOutcome: Self.maxHistoryPerOutcome)
         guard let data = try? JSONEncoder().encode(finished) else { return }
         UserDefaults.standard.set(data, forKey: recentTransfersKey)
         UserDefaults.standard.removeObject(forKey: legacyRecentTransferKey)

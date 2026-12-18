@@ -23,6 +23,37 @@ struct TransferRecord: Codable, Equatable, Sendable {
     var id: UUID { transferID }
     var isTerminal: Bool { status == .sent || status == .failed }
 
+    var isCancelled: Bool {
+        guard status == .failed, let message else { return false }
+        return message == "发送已取消"
+            || message == "已取消"
+            || message.contains("Swift.CancellationError")
+    }
+
+    var isWaitingToSend: Bool {
+        status == .queued
+            || (status == .sending && (stage == .waitingToSend || stage == .waitingForContext))
+    }
+
+    static func retainedHistory(_ records: [Self], limitPerOutcome: Int) -> [Self] {
+        var sent = 0, failed = 0, cancelled = 0
+        return records.filter { record in
+            switch record.status {
+            case .sent:
+                sent += 1
+                return sent <= limitPerOutcome
+            case .failed where record.isCancelled:
+                cancelled += 1
+                return cancelled <= limitPerOutcome
+            case .failed:
+                failed += 1
+                return failed <= limitPerOutcome
+            case .queued, .sending:
+                return false
+            }
+        }
+    }
+
     init(
         transferID: UUID = UUID(),
         path: String,

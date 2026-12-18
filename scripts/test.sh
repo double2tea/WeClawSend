@@ -91,6 +91,7 @@ swiftc \
     "$ROOT/Sources/WeClawSend/AccountPresenceReporter.swift" \
     "$ROOT/Sources/WeClawSend/PopoverAutoClosePolicy.swift" \
     "$ROOT/Sources/WeClawSend/TransferRecord.swift" \
+    "$ROOT/Sources/WeClawSend/TransferQueuePresentation.swift" \
     "$ROOT/Sources/WeClawSend/Brand.swift" \
     "$ROOT/Sources/WeClawSend/NotchDropController.swift" \
     "$ROOT/Sources/WeClawSend/WeChatCredentials.swift" \

@@ -3723,6 +3723,44 @@ precondition(
         .previewURLs(plans: [scheduledPlan], transfers: [queuedTransfer])
         .isEmpty
 )
+// Mixed queues: plans and completed history must not hide waiting or failed transfers.
+do {
+    func record(_ status: TransferRecord.Status, _ seconds: Double,
+                stage: WeChatSendStage? = nil, message: String? = nil) -> TransferRecord {
+        TransferRecord(path: "/tmp/test.wav", fileName: "test.wav", byteCount: 1,
+                       date: Date(timeIntervalSince1970: seconds), status: status,
+                       message: message, stage: stage, progress: nil, sentBytes: nil)
+    }
+    let oldFailure = record(.failed, 1, message: "上传失败")
+    let lastFailure = record(.failed, 0, message: "稍早开始，但刚失败")
+    let cancelled = record(.failed, 10, message: "发送已取消")
+    let earlyQueue = record(.queued, 2)
+    let lateQueue = record(.queued, 7)
+    let submitWait = record(.sending, 4, stage: .waitingToSend)
+    let contextWait = record(.sending, 3, stage: .waitingForContext)
+    let uploading = record(.sending, 5, stage: .uploading)
+    let earlyPlan = ScheduledSendPlan(items: [scheduledItem], scheduledAt: Date(timeIntervalSince1970: 90),
+                                     source: "test", idempotencyKey: nil)
+    let attention = ScheduledSendPlan(items: [scheduledItem], scheduledAt: .now,
+                                     source: "test", idempotencyKey: nil, status: .needsAttention)
+    let records = [lastFailure, cancelled, lateQueue, oldFailure, earlyQueue, uploading, submitWait, contextWait]
+    let queue = TransferQueuePresentation(transfers: records, plans: [scheduledPlan, earlyPlan, attention])
+    precondition(TransferQueuePresentation.Filter.all.groups == [.failed, .waiting, .sending, .history])
+    precondition(queue.count(for: .all) == 11)
+    precondition(queue.count(for: .waiting) == 6)
+    precondition(queue.count(for: .failed) == 3)
+    precondition(queue.rows(in: .failed).map(\.id) == [.transfer(lastFailure.id), .transfer(oldFailure.id), .plan(attention.id)])
+    precondition(queue.rows(in: .waiting).map(\.id) == [.transfer(contextWait.id), .transfer(submitWait.id),
+                  .transfer(earlyQueue.id), .transfer(lateQueue.id), .plan(earlyPlan.id), .plan(scheduledPlan.id)])
+    precondition(queue.rows(in: .sending).map(\.id) == [.transfer(uploading.id)])
+    precondition(queue.rows(in: .history).map(\.id) == [.transfer(cancelled.id)])
+    let cancellations = (0..<30).map { record(.failed, Double($0), message: "已取消") }
+    let history = TransferRecord.retainedHistory(cancellations + records, limitPerOutcome: 20)
+    precondition(history.count == 22)
+    precondition(Array(history.suffix(2)) == [lastFailure, oldFailure])
+    precondition(TransferQueuePresentation(transfers: [], plans: []).count(for: .all) == 0)
+}
+
 precondition(NSImage(systemSymbolName: "clock", accessibilityDescription: nil) != nil)
 precondition(FilePreviewKind(fileName: "talk.mp4").hasVisualContent)
 precondition(FilePreviewKind(fileName: "talk.m4v").hasVisualContent)

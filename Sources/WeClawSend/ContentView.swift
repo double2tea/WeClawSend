@@ -15,22 +15,6 @@ private enum FileBasketDeletionRequest: Equatable {
     case all
 }
 
-private enum TransferHistoryFilter: String, CaseIterable, Identifiable {
-    case active
-    case failed
-    case all
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .active: "进行中"
-        case .failed: "失败"
-        case .all: "全部"
-        }
-    }
-}
-
 struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: AppModel
@@ -43,8 +27,10 @@ struct ContentView: View {
     @State private var isDataSafetyHovered = false
     @State private var pendingBasketDeletion: FileBasketDeletionRequest?
     @State private var pendingTransferDeletionID: UUID?
+    private typealias TransferHistoryFilter = TransferQueuePresentation.Filter
     @State private var transferFilter: TransferHistoryFilter = .all
     @State private var hoveredTransferFilter: TransferHistoryFilter?
+    @State private var showsClearHistoryConfirmation = false
 
     init(
         model: AppModel,
@@ -187,7 +173,8 @@ struct ContentView: View {
     }
 
     private var sendView: some View {
-        VStack(spacing: 0) {
+        let queue = TransferQueuePresentation(transfers: model.recentTransfers, plans: model.displayedScheduledSends)
+        return VStack(spacing: 0) {
             header
             Divider()
             HStack(spacing: 8) {
@@ -196,10 +183,10 @@ struct ContentView: View {
             }
             .padding(.horizontal, Brand.pageInset)
             .padding(.top, 12)
-            transferSectionHeader
+            transferSectionHeader(queue)
                 .padding(.top, 14)
                 .padding(.bottom, 6)
-            transferList
+            transferList(queue)
                 .frame(maxHeight: .infinity)
             footer
         }
@@ -581,47 +568,48 @@ struct ContentView: View {
 
     // MARK: - Transfers
 
-    private var transferSectionHeader: some View {
-        HStack(spacing: 10) {
-            Text("发送任务")
-                .font(.system(size: 13, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-
-            Spacer()
-            historyFilterBar
-
-            if filteredTransfers.contains(where: \.isTerminal) {
-                Button("清空") {
-                    model.clearTransfers(ids: Set(filteredTransfers.filter(\.isTerminal).map(\.id)))
+    private func transferSectionHeader(_ queue: TransferQueuePresentation) -> some View {
+        let historyIDs = Set(queue.rows(in: .history).compactMap { row -> UUID? in
+            guard case let .transfer(record) = row else { return nil }
+            return record.id
+        })
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("发送任务")
+                    .font(.system(size: 13, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if transferFilter == .all, !historyIDs.isEmpty {
+                    Button("清除历史…") { showsClearHistoryConfirmation = true }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .confirmationDialog("清除已完成和已取消的记录？",
+                                            isPresented: $showsClearHistoryConfirmation,
+                                            titleVisibility: .visible) {
+                            Button("清除历史", role: .destructive) { model.clearTransfers(ids: historyIDs) }
+                        } message: {
+                            Text("失败记录和等待发送的任务会保留。")
+                        }
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 2) {
+                ForEach(TransferHistoryFilter.allCases) { filter in
+                    historyFilterButton(filter, count: queue.count(for: filter))
+                }
+            }
+            .padding(3)
+            .background(Brand.tabPillFill.opacity(0.40), in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9)
+                    .stroke(Brand.tabPillBorder, lineWidth: 0.8)
             }
         }
         .padding(.horizontal, Brand.pageInset)
-        .frame(height: 30)
     }
 
-    private var historyFilterBar: some View {
-        HStack(spacing: 2) {
-            ForEach(TransferHistoryFilter.allCases) { filter in
-                historyFilterButton(filter)
-            }
-        }
-        .padding(2.5)
-        .frame(width: 132)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.primary.opacity(0.045))
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(Color.primary.opacity(0.065), lineWidth: 0.8)
-        }
-    }
-
-    private func historyFilterButton(_ filter: TransferHistoryFilter) -> some View {
+    private func historyFilterButton(_ filter: TransferHistoryFilter, count: Int) -> some View {
         let isSelected = transferFilter == filter
         let isHovered = hoveredTransferFilter == filter
         return Button {
@@ -631,11 +619,16 @@ struct ContentView: View {
                 transferFilter = filter
             }
         } label: {
-            Text(filter.title)
-                .font(.system(size: 10.5, weight: .semibold))
+            HStack(spacing: 5) {
+                Text(filter.title)
+                Text(count, format: .number)
+                    .monospacedDigit()
+                    .foregroundStyle(filter == .failed && count > 0 ? Brand.danger : .secondary)
+            }
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                 .frame(maxWidth: .infinity)
-                .frame(height: 22)
+                .frame(height: 25)
                 .background {
                     if isSelected {
                         RoundedRectangle(cornerRadius: 6.5, style: .continuous)
@@ -661,69 +654,51 @@ struct ContentView: View {
             }
         }
         .accessibilityLabel(filter.title)
+        .accessibilityValue("\(count) 项")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder
-    private var transferList: some View {
-        let transfers = filteredTransfers
-        let plans = filteredScheduledSends
-        if plans.isEmpty, transfers.isEmpty {
+    private func transferList(_ queue: TransferQueuePresentation) -> some View {
+        let groups = transferFilter.groups.filter { !queue.rows(in: $0).isEmpty }
+        if groups.isEmpty {
             VStack(spacing: 6) {
                 Text(transferEmptyTitle)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
                 Text(transferEmptySubtitle)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
             }
+            .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.bottom, 12)
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if !plans.isEmpty {
-                        listSubheader("等待发送")
-                    }
-
-                    ForEach(Array(plans.enumerated()), id: \.element.id) { index, plan in
-                        ScheduledSendPlanView(
-                            plan: plan,
-                            isSelected: model.queueSelection == .scheduled(plan.id),
-                            onSelect: { model.queueSelection = .scheduled(plan.id) },
-                            onPreview: { model.previewQueueItem(.scheduled(plan.id)) },
-                            sendNow: { model.sendScheduledNow(plan) },
-                            reschedule: { model.rescheduleScheduled(plan, to: $0) },
-                            cancel: { model.cancelScheduled(plan) },
-                            onHoverChange: { hovering in
-                                updateQueueHoverSelection(.scheduled(plan.id), hovering: hovering)
+                    ForEach(groups, id: \.self) { group in
+                        let rows = queue.rows(in: group)
+                        listSubheader(group.title)
+                            .padding(.top, group == groups.first ? 0 : 6)
+                        ForEach(rows) { row in
+                            switch row {
+                            case let .transfer(transfer):
+                                transferItem(transfer)
+                            case let .plan(plan):
+                                ScheduledSendPlanView(
+                                    plan: plan,
+                                    isSelected: model.queueSelection == .scheduled(plan.id),
+                                    onSelect: { model.queueSelection = .scheduled(plan.id) },
+                                    onPreview: { model.previewQueueItem(.scheduled(plan.id)) },
+                                    sendNow: { model.sendScheduledNow(plan) },
+                                    reschedule: { model.rescheduleScheduled(plan, to: $0) },
+                                    cancel: { model.cancelScheduled(plan) },
+                                    onHoverChange: { hovering in
+                                        updateQueueHoverSelection(.scheduled(plan.id), hovering: hovering)
+                                    }
+                                )
                             }
-                        )
-                        .transition(.opacity)
-
-                        if index < plans.count - 1 {
-                            Divider()
-                                .padding(.leading, 60)
-                                .opacity(0.4)
-                        }
-                    }
-
-                    if !plans.isEmpty, !transfers.isEmpty {
-                        Divider()
-                            .padding(.vertical, 4)
-                            .opacity(0.45)
-
-                        listSubheader("最近传输")
-                    }
-
-                    ForEach(Array(transfers.enumerated()), id: \.element.id) { index, transfer in
-                        transferItem(transfer)
-                            .transition(.opacity)
-
-                        if index < transfers.count - 1 {
-                            Divider()
-                                .padding(.leading, 48)
-                                .opacity(0.4)
+                            if row.id != rows.last?.id {
+                                Divider().padding(.leading, 48).opacity(0.4)
+                            }
                         }
                     }
                 }
@@ -732,45 +707,23 @@ struct ContentView: View {
                 .padding(.bottom, 8)
             }
             .background(CompactScrollViewConfigurator())
-        }
-    }
-
-    private var filteredTransfers: [TransferRecord] {
-        model.displayedTransfers.filter { transfer in
-            switch transferFilter {
-            case .active:
-                transfer.status == .queued || transfer.status == .sending
-            case .failed:
-                transfer.status == .failed && !isCancelledTransfer(transfer)
-            case .all:
-                true
-            }
-        }
-    }
-
-    private var filteredScheduledSends: [ScheduledSendPlan] {
-        switch transferFilter {
-        case .active:
-            model.displayedScheduledSends.filter { $0.status == .scheduled }
-        case .failed:
-            model.displayedScheduledSends.filter { $0.status == .needsAttention }
-        case .all:
-            model.displayedScheduledSends
+            // Never inherit a scrolled-down history position when switching tabs.
+            .id(transferFilter)
         }
     }
 
     private var transferEmptyTitle: String {
         switch transferFilter {
-        case .active: "没有进行中的任务"
-        case .failed: "没有失败记录"
-        case .all: "暂无记录"
+        case .waiting: "没有等待发送的任务"
+        case .failed: "没有失败或需要处理的任务"
+        case .all: "暂无发送任务"
         }
     }
 
     private var transferEmptySubtitle: String {
         switch transferFilter {
-        case .active: "新任务会显示在这里"
-        case .failed: "发送失败后可在这里重新发送"
+        case .waiting: "排队、等待微信和定时任务会在这里显示"
+        case .failed: "未发送成功的任务及原因会在这里显示"
         case .all:
             model.isReady ? "选择文件后可立即发送或设置延时" : "延时计划可先创建，发送时需登录"
         }
@@ -781,6 +734,7 @@ struct ContentView: View {
             Text(title)
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
         }
         .padding(.horizontal, 2)
@@ -871,8 +825,8 @@ struct ContentView: View {
                 }
                 .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
                 .disabled(retried)
-                .help(retried ? "已重新发送" : "重新发送")
-                .accessibilityLabel(retried ? "已重新发送" : "重新发送")
+                .help(retried ? "已发起重试" : "重新发送")
+                .accessibilityLabel(retried ? "已发起重试" : "重新发送")
             }
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -938,20 +892,13 @@ struct ContentView: View {
               !message.isEmpty else {
             return nil
         }
-        if isCancelledTransfer(transfer) { return nil }
+        if transfer.isCancelled { return nil }
         return message
-    }
-
-    private func isCancelledTransfer(_ transfer: TransferRecord) -> Bool {
-        guard transfer.status == .failed, let message = transfer.message else { return false }
-        return message == "发送已取消"
-            || message == "已取消"
-            || message.contains("Swift.CancellationError")
     }
 
     private func transferStatusText(_ transfer: TransferRecord) -> String {
         switch transfer.status {
-        case .queued: "排队"
+        case .queued: "排队中"
         case .sending:
             switch transfer.stage {
             case .waitingToSend: "等待提交"
@@ -959,7 +906,7 @@ struct ContentView: View {
             default: "\(Int((transfer.progress ?? 0) * 100))%"
             }
         case .sent: "完成"
-        case .failed: isCancelledTransfer(transfer) ? "已取消" : "失败"
+        case .failed: transfer.isCancelled ? "已取消" : "失败"
         }
     }
 
@@ -968,7 +915,7 @@ struct ContentView: View {
         case .queued: .secondary
         case .sending: .primary
         case .sent: Brand.success
-        case .failed: isCancelledTransfer(transfer) ? .secondary : Brand.danger
+        case .failed: transfer.isCancelled ? .secondary : Brand.danger
         }
     }
 

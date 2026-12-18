@@ -61,18 +61,27 @@ struct ScheduledSendPlanView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("待发送：\(planTitle)")
+        .accessibilityLabel("\(plan.status == .needsAttention ? "需要处理" : "待发送")：\(planTitle)")
     }
 
+    @ViewBuilder
     private var statusBadge: some View {
-        // Only the countdown needs a per-second update, not the whole row or its thumbnails.
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            Text(statusText(now: context.date))
-                .font(.system(size: 10.5, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(statusColor)
-                .fixedSize()
+        // Only scheduled rows need a per-second update.
+        if plan.status == .scheduled {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                statusLabel(now: context.date)
+            }
+        } else {
+            statusLabel(now: .now)
         }
+    }
+
+    private func statusLabel(now: Date) -> some View {
+        Text(statusText(now: now))
+            .font(.system(size: 10.5, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(statusColor)
+            .fixedSize()
     }
 
     private var planActions: some View {
