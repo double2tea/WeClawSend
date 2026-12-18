@@ -30,6 +30,10 @@ enum Brand {
 
     // Opaque, appearance-aware bases keep labels readable over any desktop.
     static let panelSurface = Color(nsColor: .windowBackgroundColor)
+    static let popoverSurface = adaptiveColor(
+        light: NSColor(srgbRed: 0.99, green: 0.99, blue: 0.995, alpha: 1),
+        dark: NSColor(srgbRed: 0.12, green: 0.12, blue: 0.13, alpha: 1)
+    )
     static let floatingSurface = Color(nsColor: .controlBackgroundColor)
     static let surface = adaptiveColor(
         light: NSColor(srgbRed: 0.94, green: 0.945, blue: 0.955, alpha: 1),

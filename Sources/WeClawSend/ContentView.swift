@@ -71,7 +71,7 @@ struct ContentView: View {
         }
         .animation(reduceMotion ? nil : Brand.Motion.page, value: destination)
         .frame(width: Brand.panelWidth, height: Brand.panelHeight)
-        .background(Brand.panelSurface)
+        .background(Brand.popoverSurface)
         .overlay(alignment: .top) {
             if let notice = model.transientNotice {
                 Label(notice, systemImage: "bell.fill")
@@ -182,9 +182,20 @@ struct ContentView: View {
         return VStack(spacing: 0) {
             header
             Divider()
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 dropZone
+                Rectangle().fill(Brand.hairline)
+                    .frame(width: 1, height: 26)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
                 scheduleEntry
+                    .padding(.horizontal, 5)
+            }
+            .background(Brand.surface, in: RoundedRectangle(cornerRadius: Brand.radiusCard))
+            .overlay {
+                RoundedRectangle(cornerRadius: Brand.radiusCard)
+                    .strokeBorder(Brand.hairline, lineWidth: 1)
+                    .allowsHitTesting(false)
             }
             .padding(.horizontal, Brand.pageInset)
             .padding(.top, 12)
@@ -462,17 +473,18 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, minHeight: 56)
             .background(
                 RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous)
-                    .fill(dropZoneBackground)
+                    .fill(dropZoneIsHighlighted ? Brand.surfaceElevated : .clear)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous)
                     .strokeBorder(
-                        dropZoneBorder,
+                        model.isDropTargeted ? Brand.accent.opacity(0.55) : .clear,
                         style: StrokeStyle(
                             lineWidth: dropZoneIsHighlighted ? 1.25 : 1,
                             dash: model.isDropTargeted ? [4, 3] : []
                         )
                     )
+                    .allowsHitTesting(false)
             }
         }
         .buttonStyle(.plain)
@@ -491,7 +503,7 @@ struct ContentView: View {
         Button(action: chooseFilesForTiming) {
             Label("定时发送", systemImage: "clock")
                 .fixedSize(horizontal: true, vertical: false)
-                .frame(minHeight: 34)
+                .frame(minHeight: 38)
         }
         .buttonStyle(PanelActionStyle(role: .quiet))
         .help("选择文件并设置发送时间")
@@ -515,14 +527,6 @@ struct ContentView: View {
 
     private var dropZoneIsHighlighted: Bool {
         model.isDropTargeted || isDropHovered
-    }
-
-    private var dropZoneBackground: Color {
-        dropZoneIsHighlighted ? Brand.surfaceElevated : Brand.surface
-    }
-
-    private var dropZoneBorder: Color {
-        dropZoneIsHighlighted ? Brand.accent.opacity(0.55) : Color.primary.opacity(0.12)
     }
 
     private var dropZoneTitle: String {

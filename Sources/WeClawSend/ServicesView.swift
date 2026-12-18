@@ -20,7 +20,7 @@ struct ServicesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelPageHeader(title: "设置", subtitle: page.subtitle, back: { model.showsServices = false }) {
+            PanelPageHeader(title: "设置", back: { model.showsServices = false }) {
                 versionLabel
                 refreshButton
                 PanelMoreMenu(model: model)
@@ -271,10 +271,7 @@ struct ServicesView: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(Brand.warning)
                                 .padding(.top, 1)
-                            Text("旧版 OpenClaw 登录已停用，请重新扫码。自动投递已暂停，请核对账号后再开启。")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                            compactDescription("请重新扫码；核对账号后再恢复自动投递。")
                         }
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -283,27 +280,10 @@ struct ServicesView: View {
                                 .fill(Brand.warning.opacity(0.1))
                         )
                         .transition(.opacity)
-                    } else {
-                        Text("登录后可从菜单栏拖放文件发送到微信。")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .transition(.opacity)
                     }
                 }
 
-                if model.weChatStatus.isOnline {
-                    Divider().opacity(0.35)
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "arrow.clockwise.circle")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Brand.warning)
-                        Text("微信限制发送时，App 会提示你给 ClawBot 发一条消息；收到后会自动重试。")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .transition(.opacity)
-                }
+
             }
             .animation(reduceMotion ? nil : Brand.Motion.quick, value: model.loginStep)
             .animation(reduceMotion ? nil : Brand.Motion.quick, value: model.isLoggingIn)
@@ -328,7 +308,7 @@ struct ServicesView: View {
                 settingRow(
                     icon: "tray.and.arrow.down",
                     title: "在本机收件",
-                    subtitle: "接收发给 ClawBot 的附件。关闭后保留已收文件。",
+                    subtitle: "关闭后保留已收文件",
                     isOn: Binding(
                         get: { model.inboxEnabled },
                         set: { model.setInboxEnabled($0) }
@@ -387,10 +367,7 @@ struct ServicesView: View {
                     .controlSize(.small)
                     .fixedSize()
                 }
-                Text("更改目录不会搬动旧附件。低于 5 GiB 时提醒，下载会为磁盘留出至少 2 GiB。")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                compactDescription("目录不迁移 · 低于 5 GiB 提醒 · 保留 2 GiB")
             }
         }
     }
@@ -453,10 +430,7 @@ struct ServicesView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("默认发送方式")
                         .font(.system(size: 11.5, weight: .medium))
-                    Text(defaultSendBehaviorSubtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    compactDescription(defaultSendBehaviorSubtitle)
                 }
                 Spacer(minLength: 8)
                 Picker("默认发送方式", selection: Binding(
@@ -549,7 +523,7 @@ struct ServicesView: View {
             settingRow(
                 icon: "bell",
                 title: "发送结果通知",
-                subtitle: "系统横幅；多文件合并为一条，不逐条刷屏",
+                subtitle: "合并为一条系统通知",
                 isOn: Binding(
                     get: { model.sendResultNotificationsEnabled },
                     set: { model.setSendResultNotificationsEnabled($0) }
@@ -575,7 +549,7 @@ struct ServicesView: View {
             settingRow(
                 icon: "network",
                 title: "上传时使用系统代理",
-                subtitle: "默认直连上传；仅在必须经代理访问时开启",
+                subtitle: "默认直连，仅必要时开启",
                 isOn: Binding(
                     get: { model.cdnUploadUsesSystemProxy },
                     set: { model.setCDNUsesSystemProxy($0) }
@@ -745,7 +719,7 @@ struct ServicesView: View {
                 settingRow(
                     icon: "paperplane",
                     title: "允许 MCP 直接发送",
-                    subtitle: "关闭时只把文件放进文件篮，不会发到微信",
+                    subtitle: "关闭时仅加入文件篮",
                     isOn: Binding(
                         get: { model.mcpAllowDirectSend },
                         set: { model.setMCPAllowDirectSend($0) }
@@ -833,7 +807,7 @@ struct ServicesView: View {
                     settingRow(
                         icon: "tray.full",
                         title: "启用文件篮",
-                        subtitle: "用多个悬浮篮收集文件，再批量发送或拖出",
+                        subtitle: "收集后批量处理",
                         isOn: Binding(
                             get: { model.shelfEnabled },
                             set: { model.setShelfEnabled($0) }
@@ -845,7 +819,7 @@ struct ServicesView: View {
                     settingRow(
                         icon: "macbook",
                         title: "刘海投递区",
-                        subtitle: "文件进入内置屏幕黑色刘海区域时展开",
+                        subtitle: "拖入屏幕刘海时展开",
                         isOn: Binding(
                             get: { model.notchDropZoneEnabled },
                             set: { model.setNotchDropZoneEnabled($0) }
@@ -925,10 +899,7 @@ struct ServicesView: View {
                     )
 
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("快捷键支持 ⌘ / ⌥ / ⌃ 加一个按键；右键服务无需授权。")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        compactDescription("全局快捷键需授权")
                         Spacer(minLength: 6)
                         Button("请求权限") {
                             model.requestFinderAutomationPermission()
@@ -960,7 +931,7 @@ struct ServicesView: View {
                         settingRow(
                             icon: "arrow.left.and.right",
                             title: "拖拽摇晃新建",
-                            subtitle: "拖着文件左右摇晃，在鼠标附近新建文件篮",
+                            subtitle: "摇晃时在指针旁新建",
                             isOn: Binding(
                                 get: { model.shelfShakeToOpenEnabled },
                                 set: { model.setShelfShakeToOpenEnabled($0) }
@@ -1026,7 +997,7 @@ struct ServicesView: View {
                         settingRow(
                             icon: "arrow.clockwise",
                             title: "重启后恢复文件篮",
-                            subtitle: "保存内容、名称、外观、位置与窗口状态",
+                            subtitle: "恢复内容与窗口状态",
                             isOn: Binding(
                                 get: { model.shelfRestoreOnLaunch },
                                 set: { model.setShelfRestoreOnLaunch($0) }
@@ -1038,17 +1009,14 @@ struct ServicesView: View {
                         settingRow(
                             icon: "paperplane",
                             title: "立即发送后清空",
-                            subtitle: "仅立即发送进入上传队列后清空；延时计划保留文件篮",
+                            subtitle: "仅立即发送后清空",
                             isOn: Binding(
                                 get: { model.shelfClearAfterSend },
                                 set: { model.setShelfClearAfterSend($0) }
                             )
                         )
 
-                        Text("菜单栏图标仍立即发送，不会进入文件篮。")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        compactDescription("拖到菜单栏图标仍会立即发送。")
                             .padding(.top, 8)
                     }
                 }
@@ -1111,9 +1079,7 @@ struct ServicesView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
-                Text(subtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                compactDescription(subtitle)
             }
             Spacer(minLength: 8)
             ShelfShortcutRecorder(
@@ -1182,7 +1148,7 @@ struct ServicesView: View {
                 integrationActionRow(
                     icon: "globe",
                     title: "官方网站",
-                    subtitle: "查看视频教程、使用说明和正式版下载",
+                    subtitle: "教程、文档和下载",
                     buttonTitle: "打开",
                     isWorking: false,
                     action: { openURL(Brand.websiteURL) }
@@ -1193,7 +1159,7 @@ struct ServicesView: View {
                 integrationActionRow(
                     icon: "bubble.left.and.bubble.right",
                     title: "产品交流与反馈",
-                    subtitle: "打开飞书文档，提交问题、建议或查看更新说明",
+                    subtitle: "问题反馈与更新说明",
                     buttonTitle: "打开",
                     isWorking: false,
                     action: { openURL(Brand.feedbackURL) }
@@ -1220,14 +1186,15 @@ struct ServicesView: View {
             .padding(.horizontal, Brand.pageInset)
             .frame(height: 40)
         }
-        .background(Brand.panelSurface)
+        .background(Brand.popoverSurface)
     }
 
     private var versionLabel: some View {
-        Text("v\(model.appVersion)")
+        Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? model.appVersion)")
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .lineLimit(1)
+            .fixedSize()
             .help("版本 \(model.appVersion)")
             .onTapGesture(count: 2) {
                 guard NSEvent.modifierFlags.contains(.option) else { return }
@@ -1237,6 +1204,14 @@ struct ServicesView: View {
 
     private var settingsDivider: some View {
         Divider().opacity(0.4).padding(.vertical, 6)
+    }
+
+    private func compactDescription(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .help(text)
     }
 
     private func settingsHeading(_ title: String) -> some View {
@@ -1271,10 +1246,7 @@ struct ServicesView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
-                Text(subtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                compactDescription(subtitle)
             }
             Spacer(minLength: 8)
             Toggle("", isOn: isOn)
@@ -1307,10 +1279,7 @@ struct ServicesView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
-                Text(subtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                compactDescription(subtitle)
             }
             Spacer(minLength: 8)
             if isWorking {
@@ -1336,10 +1305,7 @@ struct ServicesView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Premiere Pro 插件")
                     .font(.system(size: 11.5, weight: .medium))
-                Text(model.premierePluginSubtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                compactDescription(model.premierePluginSubtitle)
             }
             Spacer(minLength: 8)
             if model.isPremierePluginBusy {
@@ -1377,10 +1343,7 @@ struct ServicesView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("DaVinci Resolve 脚本")
                     .font(.system(size: 11.5, weight: .medium))
-                Text(model.daVinciScriptsSubtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                compactDescription(model.daVinciScriptsSubtitle)
             }
             Spacer(minLength: 8)
             if model.isDaVinciScriptsBusy {
@@ -1468,12 +1431,7 @@ struct ServicesView: View {
         if case .checking = model.weChatStatus {
             return model.loginMessage.isEmpty ? "正在检查连接" : model.loginMessage
         }
-        if case let .online(account) = model.weChatStatus {
-            if let account, !account.isEmpty {
-                return "扫码登录 · 已连接 · \(account)"
-            }
-            return "已连接"
-        }
+        if model.weChatStatus.isOnline { return "已连接" }
         return "未登录"
     }
 
