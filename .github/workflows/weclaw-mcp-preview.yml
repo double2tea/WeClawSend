@@ -1,9 +1,9 @@
-name: WeClaw beta build 60 test
+name: WeClaw Mac beta candidate
 
 on:
   push:
     branches:
-      - test/weclaw-inbox-mcp
+      - test/weclaw-ui-build64
   workflow_dispatch:
 
 permissions:
@@ -19,10 +19,15 @@ jobs:
         run: ./scripts/test.sh
       - name: Build and validate macOS installer
         run: ./scripts/release.sh
+      - name: Read candidate version
+        id: candidate
+        run: |
+          echo "version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Info.plist)" >> "$GITHUB_OUTPUT"
+          echo "build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' Resources/Info.plist)" >> "$GITHUB_OUTPUT"
       - name: Save beta test bundle
         uses: actions/upload-artifact@v4
         with:
-          name: WeClaw-Send-2.7.0-build60-test
+          name: WeClaw-Send-${{ steps.candidate.outputs.version }}-build${{ steps.candidate.outputs.build }}-test
           path: |
             dist/WeClaw-Send-macOS26.zip
             dist/SHA256SUMS.txt

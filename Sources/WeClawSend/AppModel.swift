@@ -1839,7 +1839,8 @@ final class AppModel: ObservableObject {
     }
 
     func retry(_ transfer: TransferRecord) {
-        guard transfer.status == .failed else { return }
+        guard transfer.status == .failed, transfer.scheduledPlanID == nil,
+              transfer.uncertainDelivery != true else { return }
         guard weChatStatus.isOnline else {
             openSettings(.connection)
             showTransientNotice("请先登录微信后再重新发送")

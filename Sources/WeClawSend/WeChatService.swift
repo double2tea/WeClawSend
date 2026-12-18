@@ -369,6 +369,9 @@ actor WeChatService {
     func sendFile(
         at fileURL: URL,
         fileName: String,
+        retrySubmission: Bool = true,
+        beforeSubmission: @escaping @Sendable () async throws -> Void = {},
+        onContextRejection: @escaping @Sendable () async throws -> Void = {},
         progress: @escaping @Sendable (WeChatSendProgress) async -> Void = { _ in }
     ) async throws {
         await bootstrapCredentials()
@@ -503,8 +506,10 @@ actor WeChatService {
             baseURL: submissionCredentials.baseURL,
             path: "ilink/bot/sendmessage"
         )
+        try await beforeSubmission()
         var sendResponse: APIResponse = try await withTransientRetry(
-            stage: .submittingMessage
+            stage: .submittingMessage,
+            retryAllowed: retrySubmission
         ) {
             try await self.post(
                 sendEndpoint,
@@ -514,6 +519,8 @@ actor WeChatService {
             )
         }
         if sendResponse.result == -2 {
+            // The service explicitly rejected this submission for an expired context.
+            try await onContextRejection()
             await progress(
                 WeChatSendProgress(
                     stage: .waitingForContext,
@@ -531,7 +538,8 @@ actor WeChatService {
                     totalBytes: totalBytes
                 )
             )
-            sendResponse = try await withTransientRetry(stage: .submittingMessage) {
+            try await beforeSubmission()
+            sendResponse = try await withTransientRetry(stage: .submittingMessage, retryAllowed: retrySubmission) {
                 try await self.post(
                     sendEndpoint,
                     body: messageRequest(contextToken: contextToken),
@@ -711,14 +719,16 @@ actor WeChatService {
 
     private func withTransientRetry<Value: Sendable>(
         stage: WeChatTransferStage,
+        retryAllowed: Bool = true,
         operation: () async throws -> Value
     ) async throws -> Value {
-        for attempt in 1...WeChatRetryPolicy.maxAttempts {
+        let maxAttempts = retryAllowed ? WeChatRetryPolicy.maxAttempts : 1
+        for attempt in 1...maxAttempts {
             do {
                 return try await operation()
             } catch {
                 try Task.checkCancellation()
-                guard attempt < WeChatRetryPolicy.maxAttempts,
+                guard attempt < maxAttempts,
                       WeChatRetryPolicy.shouldRetry(error) else {
                     throw WeChatError.transfer(stage: stage, reason: error.localizedDescription)
                 }

@@ -12,6 +12,7 @@ struct ScheduledSendPlanView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsCustomDelayPicker = false
+    @State private var showsDeliveryReview = false
     @State private var isHovered = false
 
     var body: some View {
@@ -27,6 +28,11 @@ struct ScheduledSendPlanView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    if let count = plan.delivery?.confirmed.count, count > 0 {
+                        Text("已确认发送 \(count) / \(plan.items.count)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
                     if let message = plan.message, !message.isEmpty {
                         Text(message)
                             .font(.system(size: 10.5))
@@ -60,6 +66,11 @@ struct ScheduledSendPlanView: View {
                 reschedule(Date.now.addingTimeInterval(TimeInterval(seconds)))
             }
         }
+        .alert("请先核对微信记录", isPresented: $showsDeliveryReview) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(plan.deliveryReviewMessage)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(plan.status == .needsAttention ? "需要处理" : "待发送")：\(planTitle)")
     }
@@ -86,13 +97,17 @@ struct ScheduledSendPlanView: View {
 
     private var planActions: some View {
         Menu {
-            Button("立即发送", action: sendNow)
-            Menu("改时间") {
-                ForEach(ScheduledSendPreset.allCases) { preset in
-                    Button(preset.title) { reschedule(preset.scheduledAt()) }
+            if plan.requiresDeliveryReview {
+                Button("查看核对说明…") { showsDeliveryReview = true }
+            } else {
+                Button("立即发送", action: sendNow)
+                Menu("改时间") {
+                    ForEach(ScheduledSendPreset.allCases) { preset in
+                        Button(preset.title) { reschedule(preset.scheduledAt()) }
+                    }
+                    Divider()
+                    Button("自定义分钟…") { showsCustomDelayPicker = true }
                 }
-                Divider()
-                Button("自定义分钟…") { showsCustomDelayPicker = true }
             }
             Divider()
             Button("取消计划", role: .destructive, action: cancel)
@@ -172,7 +187,7 @@ struct ScheduledSendPlanView: View {
     private func statusText(now: Date) -> String {
         switch plan.status {
         case .scheduled: scheduledSendCountdown(to: plan.scheduledAt, now: now)
-        case .needsAttention: "需要处理"
+        case .needsAttention: plan.requiresDeliveryReview ? "待核对" : "需要处理"
         case .sending: "正在发送"
         case .sent: "完成"
         case .cancelled: "已取消"

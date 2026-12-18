@@ -41,6 +41,12 @@ struct ScheduledSendItem: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+struct ScheduledDeliveryProgress: Codable, Equatable, Sendable {
+    var confirmed: [UUID] = []
+    var submitting: UUID? = nil
+    var legacyUnverified = false
+}
+
 struct ScheduledSendPlan: Codable, Equatable, Sendable, Identifiable {
     let id: UUID
     let items: [ScheduledSendItem]
@@ -52,6 +58,25 @@ struct ScheduledSendPlan: Codable, Equatable, Sendable, Identifiable {
     var message: String?
     var startedAt: Date?
     var completedAt: Date?
+    // nil is deliberately reserved for plans written by pre-3.0 versions.
+    var delivery: ScheduledDeliveryProgress?
+
+    var requiresDeliveryReview: Bool {
+        delivery?.legacyUnverified == true || delivery?.submitting != nil
+    }
+
+    var remainingItems: [ScheduledSendItem] {
+        let confirmed = Set(delivery?.confirmed ?? [])
+        return items.filter { !confirmed.contains($0.id) }
+    }
+
+    var deliveryReviewMessage: String {
+        if delivery?.legacyUnverified == true {
+            return "旧计划没有逐件发送记录。请在微信核对后取消此计划，只为未发送文件新建计划。"
+        }
+        let file = items.first { $0.id == delivery?.submitting }?.fileName ?? "此附件"
+        return "「\(file)」的发送结果不明。请在微信核对后取消此计划，只为未发送文件新建计划。"
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -64,6 +89,7 @@ struct ScheduledSendPlan: Codable, Equatable, Sendable, Identifiable {
         case message
         case startedAt = "started_at"
         case completedAt = "completed_at"
+        case delivery = "delivery_progress"
     }
 
     init(
@@ -76,7 +102,8 @@ struct ScheduledSendPlan: Codable, Equatable, Sendable, Identifiable {
         status: ScheduledSendStatus = .scheduled,
         message: String? = nil,
         startedAt: Date? = nil,
-        completedAt: Date? = nil
+        completedAt: Date? = nil,
+        delivery: ScheduledDeliveryProgress? = .init()
     ) {
         self.id = id
         self.items = items
@@ -88,6 +115,7 @@ struct ScheduledSendPlan: Codable, Equatable, Sendable, Identifiable {
         self.message = message
         self.startedAt = startedAt
         self.completedAt = completedAt
+        self.delivery = delivery
     }
 }
 

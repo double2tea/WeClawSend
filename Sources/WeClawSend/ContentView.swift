@@ -822,7 +822,8 @@ struct ContentView: View {
                 .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
                 .help("取消发送")
                 .accessibilityLabel("取消发送")
-            } else if transfer.status == .failed {
+            } else if transfer.status == .failed, transfer.scheduledPlanID == nil,
+                      transfer.uncertainDelivery != true {
                 let retried = model.wasRetried(transfer)
                 Button { model.retry(transfer) } label: {
                     Image(systemName: retried ? "checkmark" : "arrow.clockwise")
@@ -910,7 +911,7 @@ struct ContentView: View {
             default: "\(Int((transfer.progress ?? 0) * 100))%"
             }
         case .sent: "完成"
-        case .failed: transfer.isCancelled ? "已取消" : "失败"
+        case .failed: transfer.uncertainDelivery == true ? "待核对" : (transfer.isCancelled ? "已取消" : "失败")
         }
     }
 
@@ -919,7 +920,7 @@ struct ContentView: View {
         case .queued: .secondary
         case .sending: .primary
         case .sent: Brand.success
-        case .failed: transfer.isCancelled ? .secondary : Brand.danger
+        case .failed: transfer.uncertainDelivery == true ? Brand.warning : (transfer.isCancelled ? .secondary : Brand.danger)
         }
     }
 

@@ -18,6 +18,8 @@ struct TransferRecord: Codable, Equatable, Sendable {
     var stage: WeChatSendStage?
     var progress: Double?
     var sentBytes: Int64?
+    var scheduledPlanID: UUID? = nil
+    var uncertainDelivery: Bool? = nil
 
     var fileURL: URL { URL(fileURLWithPath: path) }
     var id: UUID { transferID }
@@ -89,6 +91,8 @@ struct TransferRecord: Codable, Equatable, Sendable {
         case stage
         case progress
         case sentBytes
+        case scheduledPlanID
+        case uncertainDelivery
     }
 
     init(from decoder: any Decoder) throws {
@@ -103,6 +107,8 @@ struct TransferRecord: Codable, Equatable, Sendable {
         stage = try container.decodeIfPresent(WeChatSendStage.self, forKey: .stage)
         progress = try container.decodeIfPresent(Double.self, forKey: .progress)
         sentBytes = try container.decodeIfPresent(Int64.self, forKey: .sentBytes)
+        scheduledPlanID = try container.decodeIfPresent(UUID.self, forKey: .scheduledPlanID)
+        uncertainDelivery = try container.decodeIfPresent(Bool.self, forKey: .uncertainDelivery)
     }
 }
 

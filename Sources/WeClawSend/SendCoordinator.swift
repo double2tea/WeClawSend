@@ -120,12 +120,31 @@ actor SendCoordinator {
         var didRecoverPlan = false
         let launchDate = Date()
         for index in loadedPlans.indices {
-            if loadedPlans[index].status == .sending {
+            let status = loadedPlans[index].status
+            guard status == .sending || status == .scheduled || status == .needsAttention else { continue }
+            if loadedPlans[index].delivery == nil {
+                // Old versions could reset startedAt when rescheduling; no per-file outcome is trustworthy.
+                loadedPlans[index].delivery = .init(legacyUnverified: true)
                 loadedPlans[index].status = .needsAttention
-                loadedPlans[index].message = "应用上次退出时未完成发送，请确认后立即发送"
-                loadedPlans[index].startedAt = nil
+                loadedPlans[index].message = loadedPlans[index].deliveryReviewMessage
                 didRecoverPlan = true
-            } else if loadedPlans[index].status == .scheduled,
+            } else if loadedPlans[index].requiresDeliveryReview {
+                if status != .needsAttention {
+                    loadedPlans[index].status = .needsAttention
+                    loadedPlans[index].message = loadedPlans[index].deliveryReviewMessage
+                    didRecoverPlan = true
+                }
+            } else if status == .sending {
+                if loadedPlans[index].remainingItems.isEmpty {
+                    loadedPlans[index].status = .sent
+                    loadedPlans[index].completedAt = launchDate
+                    loadedPlans[index].message = nil
+                } else {
+                    loadedPlans[index].status = .needsAttention
+                    loadedPlans[index].message = "应用上次退出时未完成发送，可继续未发送的文件"
+                }
+                didRecoverPlan = true
+            } else if status == .scheduled,
                       pauseExistingSchedules || loadedPlans[index].scheduledAt <= launchDate {
                 loadedPlans[index].status = .needsAttention
                 loadedPlans[index].message = pauseExistingSchedules
@@ -246,6 +265,9 @@ actor SendCoordinator {
         else {
             throw ScheduledSendError.conflict("当前状态不能修改发送时间")
         }
+        guard !storedScheduledPlans[index].requiresDeliveryReview else {
+            throw ScheduledSendError.conflict(storedScheduledPlans[index].deliveryReviewMessage)
+        }
         var updatedPlans = storedScheduledPlans
         updatedPlans[index].scheduledAt = scheduledAt
         updatedPlans[index].status = .scheduled
@@ -295,12 +317,16 @@ actor SendCoordinator {
             break
         }
 
+        guard !existing.requiresDeliveryReview else {
+            throw ScheduledSendError.conflict(existing.deliveryReviewMessage)
+        }
+
         let isConnected = await weChat.isConnected()
         guard let current = storedScheduledPlans.first(where: { $0.id == id }) else {
             throw ScheduledSendError.notFound(id)
         }
         guard (current.status == .scheduled || current.status == .needsAttention),
-              current.scheduledAt == existing.scheduledAt
+              current.scheduledAt == existing.scheduledAt, !current.requiresDeliveryReview
         else {
             return current
         }
@@ -335,11 +361,22 @@ actor SendCoordinator {
     }
 
     func send(_ request: SendRequest) async throws -> SendResult {
-        let validated = try validate(request)
+        try await send(request, scheduled: nil)
+    }
+
+    private struct ScheduledDelivery: Sendable {
+        let planID: UUID
+        let itemID: UUID
+    }
+
+    private func send(_ request: SendRequest, scheduled: ScheduledDelivery?) async throws -> SendResult {
+        var validated = try validate(request)
+        validated.record.scheduledPlanID = scheduled?.planID
+        let send = validated
         queueDepth += 1
         activeRecords[validated.record.id] = validated.record
         let task = Task { [self] in
-            try await executeSend(validated, waitStartedAt: .now)
+            try await executeSend(send, waitStartedAt: .now, scheduled: scheduled)
         }
         activeTasks[validated.record.id] = task
         eventContinuation.yield(.started(validated.record))
@@ -361,7 +398,8 @@ actor SendCoordinator {
 
     private func executeSend(
         _ validated: ValidatedSend,
-        waitStartedAt: Date
+        waitStartedAt: Date,
+        scheduled: ScheduledDelivery?
     ) async throws -> SendResult {
         do {
             try await acquireSendSlot()
@@ -377,7 +415,7 @@ actor SendCoordinator {
         updateRecord(id: validated.record.id, status: .sending)
 
         do {
-            let result = try await performSend(validated, queueWaitMilliseconds: queueWaitMilliseconds)
+            let result = try await performSend(validated, queueWaitMilliseconds: queueWaitMilliseconds, scheduled: scheduled)
             var record = activeRecords.removeValue(forKey: validated.record.id) ?? validated.record
             record.status = .sent
             record.stage = .finished
@@ -390,7 +428,13 @@ actor SendCoordinator {
         } catch {
             var record = activeRecords.removeValue(forKey: validated.record.id) ?? validated.record
             record.status = .failed
-            record.message = sendFailureMessage(error)
+            if let scheduled,
+               storedScheduledPlans.first(where: { $0.id == scheduled.planID })?.delivery?.submitting == scheduled.itemID {
+                record.uncertainDelivery = true
+                record.message = "发送结果不明，请先在微信核对"
+            } else {
+                record.message = sendFailureMessage(error)
+            }
             record.progress = record.progress ?? 0
             eventContinuation.yield(.failed(record))
             finishSendSlot(sentAt: nil)
@@ -442,12 +486,24 @@ actor SendCoordinator {
 
     private func performSend(
         _ validated: ValidatedSend,
-        queueWaitMilliseconds: Int64
+        queueWaitMilliseconds: Int64,
+        scheduled: ScheduledDelivery?
     ) async throws -> SendResult {
         try Task.checkCancellation()
-        try await weChat.sendFile(at: validated.fileURL, fileName: validated.fileName) { [weak self] progress in
+        try await weChat.sendFile(
+            at: validated.fileURL,
+            fileName: validated.fileName,
+            retrySubmission: scheduled == nil,
+            beforeSubmission: { [self] in
+                if let scheduled { try await recordScheduledSubmission(scheduled, state: .begin) }
+            },
+            onContextRejection: { [self] in
+                if let scheduled { try await recordScheduledSubmission(scheduled, state: .rejected) }
+            }
+        ) { [weak self] progress in
             await self?.updateRecord(id: validated.record.id, progress: progress)
         }
+        if let scheduled { try recordScheduledSubmission(scheduled, state: .confirmed) }
 
         return SendResult(
             ok: true,
@@ -493,32 +549,53 @@ actor SendCoordinator {
 
     private func executeScheduledSend(id: UUID) async {
         defer { scheduledTasks.removeValue(forKey: id) }
-        guard let plan = storedScheduledPlans.first(where: { $0.id == id }), plan.status == .sending else {
-            return
-        }
+        guard let plan = storedScheduledPlans.first(where: { $0.id == id }),
+              plan.status == .sending, !plan.requiresDeliveryReview else { return }
 
         do {
-            for item in plan.items {
-                try validateScheduledItem(item)
+            let remaining = plan.remainingItems
+            for item in remaining { try validateScheduledItem(item) }
+            for item in remaining {
+                _ = try await send(
+                    SendRequest(filePath: item.filePath, fileName: item.fileName),
+                    scheduled: ScheduledDelivery(planID: id, itemID: item.id)
+                )
             }
-            for item in plan.items {
-                _ = try await send(SendRequest(filePath: item.filePath, fileName: item.fileName))
-            }
-            _ = try markScheduledPlan(
-                id: id,
-                status: .sent,
-                message: nil,
-                completedAt: .now
-            )
+            _ = try markScheduledPlan(id: id, status: .sent, message: nil, completedAt: .now)
         } catch {
-            let isNeedsAttention = await scheduledSendNeedsAttention(error)
-            _ = try? markScheduledPlan(
-                id: id,
-                status: isNeedsAttention ? .needsAttention : .failed,
-                message: sendFailureMessage(error),
-                completedAt: isNeedsAttention ? nil : .now
-            )
+            let current = storedScheduledPlans.first { $0.id == id }
+            let message = current?.requiresDeliveryReview == true
+                ? current?.deliveryReviewMessage : sendFailureMessage(error)
+            _ = try? markScheduledPlan(id: id, status: .needsAttention, message: message, completedAt: nil)
         }
+    }
+
+    private enum SubmissionState { case begin, rejected, confirmed }
+
+    private func recordScheduledSubmission(_ scheduled: ScheduledDelivery, state: SubmissionState) throws {
+        guard let index = storedScheduledPlans.firstIndex(where: { $0.id == scheduled.planID }),
+              storedScheduledPlans[index].status == .sending,
+              var progress = storedScheduledPlans[index].delivery,
+              !progress.legacyUnverified, !progress.confirmed.contains(scheduled.itemID)
+        else { throw ScheduledSendError.conflict("计划状态已变更，未继续提交") }
+
+        switch state {
+        case .begin:
+            guard progress.submitting == nil else {
+                throw ScheduledSendError.conflict("上一次提交尚未核对，未继续提交")
+            }
+            progress.submitting = scheduled.itemID
+        case .rejected, .confirmed:
+            guard progress.submitting == scheduled.itemID else {
+                throw ScheduledSendError.conflict("无法校验本次提交，未继续发送")
+            }
+            progress.submitting = nil
+            if state == .confirmed { progress.confirmed.append(scheduled.itemID) }
+        }
+
+        var updated = storedScheduledPlans
+        updated[index].delivery = progress
+        try commitScheduledPlans(updated)
     }
 
     private func validateScheduledItem(_ item: ScheduledSendItem) throws {
@@ -535,11 +612,6 @@ actor SendCoordinator {
            abs(currentModifiedAt.timeIntervalSince(expectedModifiedAt)) > 1.1 {
             throw ScheduledSendError.invalidRequest("文件已发生变化：\(item.fileName)")
         }
-    }
-
-    private func scheduledSendNeedsAttention(_ error: any Error) async -> Bool {
-        if error is ScheduledSendError || error is BackendError { return true }
-        return !(await weChat.isConnected())
     }
 
     private func markScheduledPlan(
@@ -660,5 +732,5 @@ private struct ValidatedSend: Sendable {
     let fileURL: URL
     let fileName: String
     let byteCount: Int64
-    let record: TransferRecord
+    var record: TransferRecord
 }

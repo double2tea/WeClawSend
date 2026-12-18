@@ -3990,6 +3990,124 @@ Task {
 precondition(changedFinished.wait(timeout: .now() + 5) == .success)
 if let error = changedResult.error { throw error }
 
+// Acknowledged items are not resent. An ambiguous final submission is never automatically retried.
+let partialDirectory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("weclaw-scheduled-progress-check-\(UUID())", isDirectory: true)
+let partialStore = partialDirectory.appendingPathComponent("plans.json")
+try FileManager.default.createDirectory(at: partialDirectory, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: partialDirectory) }
+let partialA = partialDirectory.appendingPathComponent("A.txt")
+let partialB = partialDirectory.appendingPathComponent("B.txt")
+try Data("first".utf8).write(to: partialA)
+let partialBPayload = Data("second".utf8)
+try partialBPayload.write(to: partialB)
+
+final class ScheduledProgressCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var allowSecondUpload = false
+    private var messages: [String] = []
+    func allowRetry() { lock.withLock { allowSecondUpload = true } }
+    func canUploadSecond() -> Bool { lock.withLock { allowSecondUpload } }
+    func note(_ name: String) { lock.withLock { messages.append(name) } }
+    func submitted() -> [String] { lock.withLock { messages } }
+}
+
+let scheduledProgressCapture = ScheduledProgressCapture()
+MockURLProtocol.handler = { request in
+    switch request.url!.path {
+    case "/ilink/bot/getconfig":
+        return MockURLProtocol.response(request, body: #"{"ret":0}"#)
+    case "/ilink/bot/getuploadurl":
+        let body = try JSONSerialization.jsonObject(with: requestBody(request)) as! [String: Any]
+        if body["rawfilemd5"] as? String == WeChatCrypto.md5Hex(partialBPayload),
+           !scheduledProgressCapture.canUploadSecond() {
+            return MockURLProtocol.response(request, statusCode: 400, body: "upload initialization failed")
+        }
+        return MockURLProtocol.response(request, body: #"{"ret":0,"upload_full_url":"https://mock.local/upload"}"#)
+    case "/upload":
+        return MockURLProtocol.response(request, headers: ["x-encrypted-param": "download-reference"], body: "")
+    case "/ilink/bot/sendmessage":
+        let body = try JSONSerialization.jsonObject(with: requestBody(request)) as! [String: Any]
+        let message = body["msg"] as! [String: Any]
+        let item = (message["item_list"] as! [[String: Any]])[0]
+        let file = item["file_item"] as! [String: Any]
+        let name = file["file_name"] as! String
+        scheduledProgressCapture.note(name)
+        if name == "B.txt" { throw URLError(.timedOut) }
+        return MockURLProtocol.response(request, body: #"{"ret":0}"#)
+    default:
+        preconditionFailure("Unexpected scheduled progress request")
+    }
+}
+let scheduledProgressFinished = DispatchSemaphore(value: 0)
+let scheduledProgressError = ResultBox()
+Task {
+    defer { scheduledProgressFinished.signal() }
+    do {
+        let service = WeChatService(credentials: mockCredentials, session: mockSession,
+                                    directUploadSession: mockSession, systemProxyIsEnabled: { false },
+                                    submissionIntervalMilliseconds: 25)
+        try await service.validateCredentials()
+        let coordinator = SendCoordinator(weChat: service, scheduledStoreURL: partialStore,
+                                          pauseExistingSchedules: false)
+        let plan = try await coordinator.createScheduledSend(
+            requests: [partialA, partialB].map { SendRequest(filePath: $0.path, fileName: $0.lastPathComponent) },
+            scheduledAt: .now.addingTimeInterval(600), source: "test", idempotencyKey: nil).plan
+        func attention(_ coordinator: SendCoordinator) async throws -> ScheduledSendPlan {
+            for _ in 0..<80 {
+                if let plan = await coordinator.scheduledPlan(id: plan.id), plan.status == .needsAttention {
+                    return plan
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            throw BackendError.rejected("fixture did not reach needsAttention")
+        }
+        _ = try await coordinator.sendScheduledNow(id: plan.id)
+        let beforeRetry = try await attention(coordinator)
+        precondition(beforeRetry.remainingItems.map(\.fileName) == ["B.txt"])
+        precondition(!beforeRetry.requiresDeliveryReview)
+        precondition(scheduledProgressCapture.submitted() == ["A.txt"])
+        // Prove progress came back from disk, not just from the in-memory plan.
+        let resumed = SendCoordinator(weChat: service, scheduledStoreURL: partialStore,
+                                      pauseExistingSchedules: false)
+        scheduledProgressCapture.allowRetry()
+        _ = try await resumed.sendScheduledNow(id: plan.id)
+        let uncertain = try await attention(resumed)
+        precondition(uncertain.requiresDeliveryReview)
+        precondition(uncertain.delivery?.confirmed == [plan.items[0].id])
+        precondition(uncertain.delivery?.submitting == plan.items[1].id)
+        precondition(scheduledProgressCapture.submitted() == ["A.txt", "B.txt"])
+        let restarted = SendCoordinator(weChat: service, scheduledStoreURL: partialStore,
+                                        pauseExistingSchedules: false)
+        do {
+            _ = try await restarted.sendScheduledNow(id: plan.id)
+            preconditionFailure("Ambiguous submission was allowed after relaunch")
+        } catch ScheduledSendError.conflict {}
+        do {
+            _ = try await restarted.rescheduleScheduledSend(id: plan.id, to: .now.addingTimeInterval(100))
+            preconditionFailure("Ambiguous submission was rescheduled")
+        } catch ScheduledSendError.conflict {}
+
+        var interrupted = uncertain
+        interrupted.status = .sending
+        let legacyOther = ScheduledSendPlan(items: plan.items, scheduledAt: .now.addingTimeInterval(600),
+                                            source: "legacy", idempotencyKey: nil, delivery: nil)
+        try ScheduledSendStore.save([interrupted, legacyOther], to: partialStore)
+        let migrated = SendCoordinator(weChat: service, scheduledStoreURL: partialStore,
+                                       pauseExistingSchedules: false)
+        let unknownAfterCrash = await migrated.scheduledPlan(id: plan.id)
+        let legacyAfterUpgrade = await migrated.scheduledPlan(id: legacyOther.id)
+        precondition(unknownAfterCrash?.status == .needsAttention && unknownAfterCrash?.requiresDeliveryReview == true)
+        precondition(legacyAfterUpgrade?.status == .needsAttention && legacyAfterUpgrade?.requiresDeliveryReview == true)
+        precondition(scheduledProgressCapture.submitted() == ["A.txt", "B.txt"])
+        print("Scheduled progress checks passed: partial success, restart, unknown delivery and legacy migration")
+    } catch {
+        scheduledProgressError.error = error
+    }
+}
+precondition(scheduledProgressFinished.wait(timeout: .now() + 10) == .success)
+if let error = scheduledProgressError.error { throw error }
+
 let apiDirectory = FileManager.default.temporaryDirectory
     .appendingPathComponent("weclaw-scheduled-api-check-\(UUID())", isDirectory: true)
 let apiFile = apiDirectory.appendingPathComponent("api.txt")
