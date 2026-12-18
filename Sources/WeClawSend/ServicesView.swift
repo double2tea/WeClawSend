@@ -9,7 +9,7 @@ struct ServicesView: View {
     @AppStorage(AppSettings.shelfAutoNameKey) private var shelfAutoName = true
     @State private var showsDefaultDelayPicker = false
     @State private var showsMCPHTTPRotationConfirm = false
-    @State private var hoveredPage: WeClawSettingsPage?
+    @State private var isRefreshing = false
     private static let qrContext = CIContext()
 
     private var page: WeClawSettingsPage {
@@ -61,30 +61,9 @@ struct ServicesView: View {
     private var settingsTabs: some View {
         HStack(spacing: 1) {
             ForEach(WeClawSettingsPage.allCases) { option in
-                let selected = page == option
-                Button {
-                    model.settingsPage = option
-                } label: {
-                    Text(option.title)
-                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.primary : Color.secondary)
-                        .fixedSize()
-                        .frame(maxWidth: .infinity, minHeight: 31)
-                        .background {
-                            if selected || hoveredPage == option {
-                                RoundedRectangle(cornerRadius: 7)
-                                    .fill(selected ? Brand.tabPillFill : Color.primary.opacity(0.05))
-                            }
-                        }
-                        .contentShape(Rectangle())
+                SettingsTabButton(page: option, isSelected: page == option) {
+                    if page != option { model.settingsPage = option }
                 }
-                .buttonStyle(.plain)
-                .help(option.subtitle)
-                .onHover { hovering in
-                    if hovering { hoveredPage = option }
-                    else if hoveredPage == option { hoveredPage = nil }
-                }
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(3)
@@ -97,18 +76,27 @@ struct ServicesView: View {
     @ViewBuilder
     private var refreshButton: some View {
         if page == .connection || page == .integrations || page == .application {
+            let updatesPage = page == .application
             Button {
+                guard !isRefreshing else { return }
+                isRefreshing = true
                 Task {
-                    if page == .application {
+                    defer { isRefreshing = false }
+                    if updatesPage {
                         await model.refreshAllUpdateStatuses(forceRefresh: true)
                     } else {
                         await model.refreshServices()
                     }
                 }
             } label: {
-                Image(systemName: "arrow.clockwise")
+                if isRefreshing {
+                    InlineActivity(label: "正在刷新")
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
             }
             .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+            .disabled(isRefreshing)
             .help(page == .application ? "刷新更新状态" : "刷新连接状态")
             .accessibilityLabel(page == .application ? "刷新更新状态" : "刷新连接状态")
         }
@@ -1510,5 +1498,34 @@ struct ServicesView: View {
             return nil
         }
         return NSImage(cgImage: cgImage, size: NSSize(width: scaled.extent.width, height: scaled.extent.height))
+    }
+}
+
+
+private struct SettingsTabButton: View {
+    let page: WeClawSettingsPage
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(page.title)
+                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .fixedSize()
+                .frame(maxWidth: .infinity, minHeight: 31)
+                .background {
+                    if isSelected || isHovered {
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill(isSelected ? Brand.tabPillFill : Color.primary.opacity(0.05))
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(page.subtitle)
+        .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

@@ -23,7 +23,6 @@ struct ContentView: View {
     let chooseFilesForTiming: () -> Void
     let fileBasketCommands: FileBasketCommands
     @State private var isDropHovered = false
-    @State private var hoveredTransferID: UUID?
     @State private var isDataSafetyHovered = false
     @State private var pendingBasketDeletion: FileBasketDeletionRequest?
     @State private var pendingTransferDeletionID: UUID?
@@ -673,8 +672,8 @@ struct ContentView: View {
 
     @ViewBuilder
     private func transferList(_ queue: TransferQueuePresentation) -> some View {
-        let groups = transferFilter.groups.filter { !queue.rows(in: $0).isEmpty }
-        if groups.isEmpty {
+        let entries = queue.listEntries(for: transferFilter)
+        if entries.isEmpty {
             VStack(spacing: 6) {
                 Text(transferEmptyTitle)
                     .font(.system(size: 13, weight: .medium))
@@ -687,30 +686,16 @@ struct ContentView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(groups, id: \.self) { group in
-                        let rows = queue.rows(in: group)
-                        listSubheader(group.title)
-                            .padding(.top, group == groups.first ? 0 : 6)
-                        ForEach(rows) { row in
-                            switch row {
-                            case let .transfer(transfer):
-                                transferItem(transfer)
-                            case let .plan(plan):
-                                ScheduledSendPlanView(
-                                    plan: plan,
-                                    isSelected: model.queueSelection == .scheduled(plan.id),
-                                    onSelect: { model.queueSelection = .scheduled(plan.id) },
-                                    onPreview: { model.previewQueueItem(.scheduled(plan.id)) },
-                                    sendNow: { model.sendScheduledNow(plan) },
-                                    reschedule: { model.rescheduleScheduled(plan, to: $0) },
-                                    cancel: { model.cancelScheduled(plan) },
-                                    onHoverChange: { hovering in
-                                        updateQueueHoverSelection(.scheduled(plan.id), hovering: hovering)
-                                    }
-                                )
-                            }
-                            if row.id != rows.last?.id {
-                                Divider().padding(.leading, 48).opacity(0.4)
+                    ForEach(entries) { entry in
+                        switch entry {
+                        case let .header(group, isFirst):
+                            listSubheader(group.title).padding(.top, isFirst ? 0 : 6)
+                        case let .row(row, showsDivider):
+                            VStack(spacing: 0) {
+                                transferListRow(row)
+                                if showsDivider {
+                                    Divider().padding(.leading, 48).opacity(0.4)
+                                }
                             }
                         }
                     }
@@ -722,6 +707,25 @@ struct ContentView: View {
             .background(CompactScrollViewConfigurator())
             // Never inherit a scrolled-down history position when switching tabs.
             .id(transferFilter)
+        }
+    }
+
+    @ViewBuilder
+    private func transferListRow(_ row: TransferQueuePresentation.Row) -> some View {
+        switch row {
+        case let .transfer(transfer):
+            transferItem(transfer)
+        case let .plan(plan):
+            ScheduledSendPlanView(
+                plan: plan,
+                isSelected: model.queueSelection == .scheduled(plan.id),
+                onSelect: { model.queueSelection = .scheduled(plan.id) },
+                onPreview: { model.previewQueueItem(.scheduled(plan.id)) },
+                sendNow: { model.sendScheduledNow(plan) },
+                reschedule: { model.rescheduleScheduled(plan, to: $0) },
+                cancel: { model.cancelScheduled(plan) },
+                onHoverChange: { updateQueueHoverSelection(.scheduled(plan.id), hovering: $0) }
+            )
         }
     }
 
@@ -785,18 +789,9 @@ struct ContentView: View {
         }
         .padding(.vertical, 7)
         .padding(.horizontal, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(
-                    model.queueSelection == .transfer(transfer.id) || hoveredTransferID == transfer.id
-                        ? Brand.surfaceElevated
-                        : .clear
-                )
-        )
-        .onHover { hovering in
-            hoveredTransferID = hovering ? transfer.id : nil
-            updateQueueHoverSelection(.transfer(transfer.id), hovering: hovering)
-        }
+        .modifier(QueueRowHighlight(isSelected: model.queueSelection == .transfer(transfer.id)) {
+            updateQueueHoverSelection(.transfer(transfer.id), hovering: $0)
+        })
         .contextMenu {
             if transfer.isTerminal {
                 Button("删除记录…", role: .destructive) {
@@ -804,10 +799,6 @@ struct ContentView: View {
                 }
             }
         }
-        .animation(
-            reduceMotion ? nil : Brand.Motion.hover,
-            value: model.queueSelection == .transfer(transfer.id) || hoveredTransferID == transfer.id
-        )
         .help(
             displayedFailureMessage(transfer)
                 ?? transfer.message
@@ -1101,11 +1092,43 @@ private struct AppUpdateNoticeCard: View {
     }
 }
 
-private func relativeTime(_ date: Date) -> String {
+// Row-local state: trackpad scrolling moves rows beneath a stationary pointer.
+struct QueueRowHighlight: ViewModifier {
+    let isSelected: Bool
+    let onHoverChange: (Bool) -> Void
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected || isHovered ? Brand.surfaceElevated : .clear)
+            )
+            .onHover { hovering in
+                guard isHovered != hovering else { return }
+                isHovered = hovering
+                onHoverChange(hovering)
+            }
+            .onDisappear {
+                if isHovered {
+                    isHovered = false
+                    onHoverChange(false)
+                }
+            }
+    }
+}
+
+@MainActor
+private let transferRelativeTimeFormatter: RelativeDateTimeFormatter = {
     let formatter = RelativeDateTimeFormatter()
     formatter.unitsStyle = .short
     formatter.locale = Locale(identifier: "zh_CN")
-    return formatter.localizedString(for: date, relativeTo: Date())
+    return formatter
+}()
+
+@MainActor
+private func relativeTime(_ date: Date) -> String {
+    transferRelativeTimeFormatter.localizedString(for: date, relativeTo: Date())
 }
 
 func formatBytes(_ byteCount: Int64) -> String {

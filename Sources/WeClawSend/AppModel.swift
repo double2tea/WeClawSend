@@ -1278,19 +1278,21 @@ final class AppModel: ObservableObject {
     func refreshServices() async {
         let snapshot = await runtime.coordinator.snapshot()
         if bridgeStatus.isOnline {
-            bridgeStatus = .online(snapshot.queueDepth == 0 ? nil : "队列 \(snapshot.queueDepth)")
+            let newStatus = ServiceStatus.online(snapshot.queueDepth == 0 ? nil : "队列 \(snapshot.queueDepth)")
+            if bridgeStatus != newStatus { bridgeStatus = newStatus }
         }
 
         do {
             try await runtime.weChat.validateCredentials()
-            weChatStatus = .online(await runtime.weChat.accountID())
+            let newStatus = ServiceStatus.online(await runtime.weChat.accountID())
+            if weChatStatus != newStatus { weChatStatus = newStatus }
             if let account = await runtime.weChat.accountPresenceIdentity() {
                 Task { [reporter = runtime.accountPresenceReporter] in
                     await reporter.reportIfNeeded(userID: account.userID, source: account.source)
                 }
             }
         } catch {
-            weChatStatus = .offline
+            if weChatStatus != .offline { weChatStatus = .offline }
         }
         retryWaitingWatchedFilesIfPossible()
     }

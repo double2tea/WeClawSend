@@ -5,6 +5,7 @@ import SwiftUI
 struct WeChatInboxView: View {
     @ObservedObject var model: AppModel
     @State private var query = ""
+    @State private var appliedQuery = ""
     @State private var filter: Filter = .all
     @State private var category: InboxDisplayCategory?
     @FocusState private var searchFocused: Bool
@@ -30,7 +31,7 @@ struct WeChatInboxView: View {
     }
 
     private var scope: Filters {
-        Filters(query: query.trimmingCharacters(in: .whitespacesAndNewlines), filter: filter, category: category)
+        Filters(query: appliedQuery, filter: filter, category: category)
     }
 
     var body: some View {
@@ -85,6 +86,15 @@ struct WeChatInboxView: View {
         } message: { item in
             Text("只移走「\(item.name)」的本机副本，不影响微信里的原消息。")
         }
+        .task(id: query) { [query] in
+            let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !normalized.isEmpty {
+                do { try await Task.sleep(for: .milliseconds(120)) }
+                catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            appliedQuery = normalized
+        }
         .task(id: CopyCheck(savedIDs: model.inboxItems.filter(\.saved).map(\.id), generation: checkGeneration)) {
             await checkLocalCopies()
         }
@@ -124,7 +134,10 @@ struct WeChatInboxView: View {
                 .accessibilityLabel("搜索文件名")
                 .focused($searchFocused)
             if !query.isEmpty {
-                Button { query = "" } label: {
+                Button {
+                    query = ""
+                    appliedQuery = ""
+                } label: {
                     Image(systemName: "xmark.circle.fill")
                 }
                 .buttonStyle(.plain)
@@ -219,6 +232,7 @@ struct WeChatInboxView: View {
                     .frame(maxHeight: 100)
                 Button {
                     query = ""
+                    appliedQuery = ""
                     category = nil
                     filter = .all
                 } label: {

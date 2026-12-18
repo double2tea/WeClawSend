@@ -54,6 +54,23 @@ struct TransferQueuePresentation {
         }
     }
 
+    enum ListEntry: Identifiable {
+        enum ID: Hashable {
+            case header(Group)
+            case row(Row.ID)
+        }
+
+        case header(Group, isFirst: Bool)
+        case row(Row, showsDivider: Bool)
+
+        var id: ID {
+            switch self {
+            case let .header(group, _): .header(group)
+            case let .row(row, _): .row(row.id)
+            }
+        }
+    }
+
     private var grouped: [Group: [Row]] = [:]
 
     init(transfers: [TransferRecord], plans: [ScheduledSendPlan]) {
@@ -86,6 +103,20 @@ struct TransferQueuePresentation {
     }
 
     func rows(in group: Group) -> [Row] { grouped[group] ?? [] }
+
+    // A flat sequence gives LazyVStack one stable element per header or task.
+    func listEntries(for filter: Filter) -> [ListEntry] {
+        var entries: [ListEntry] = []
+        for group in filter.groups {
+            let rows = rows(in: group)
+            guard !rows.isEmpty else { continue }
+            entries.append(.header(group, isFirst: entries.isEmpty))
+            for (index, row) in rows.enumerated() {
+                entries.append(.row(row, showsDivider: index < rows.count - 1))
+            }
+        }
+        return entries
+    }
 
     func count(for filter: Filter) -> Int { filter.groups.reduce(0) { $0 + rows(in: $1).count } }
 }

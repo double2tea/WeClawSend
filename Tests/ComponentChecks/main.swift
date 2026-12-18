@@ -3896,6 +3896,17 @@ do {
                   .transfer(earlyQueue.id), .transfer(lateQueue.id), .plan(earlyPlan.id), .plan(scheduledPlan.id)])
     precondition(queue.rows(in: .sending).map(\.id) == [.transfer(uploading.id)])
     precondition(queue.rows(in: .history).map(\.id) == [.transfer(cancelled.id)])
+    let failedEntries = queue.listEntries(for: .failed)
+    precondition(failedEntries.map(\.id) == [.header(.failed), .row(.transfer(lastFailure.id)),
+                                             .row(.transfer(oldFailure.id)), .row(.plan(attention.id))])
+    precondition(queue.listEntries(for: .all).count == queue.count(for: .all) + 4)
+    precondition(Set(queue.listEntries(for: .all).map(\.id)).count == 15)
+    let visibleDividers = failedEntries.compactMap { entry -> Bool? in
+        guard case let .row(_, showsDivider) = entry else { return nil }
+        return showsDivider
+    }
+    precondition(visibleDividers == [true, true, false])
+    precondition(TransferQueuePresentation(transfers: [cancelled], plans: []).listEntries(for: .failed).isEmpty)
     let cancellations = (0..<30).map { record(.failed, Double($0), message: "已取消") }
     let history = TransferRecord.retainedHistory(cancellations + records, limitPerOutcome: 20)
     precondition(history.count == 22)
