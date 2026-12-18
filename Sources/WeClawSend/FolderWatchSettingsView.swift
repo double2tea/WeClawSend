@@ -27,12 +27,12 @@ struct FolderWatchSettingsView: View {
                 rulesCard
             }
 
-            recentRecordsCard
+            if !store.records.isEmpty { recentRecordsCard }
         }
     }
 
     private var overviewCard: some View {
-        SectionCard {
+        monitorCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     settingIcon("eye.circle.fill", color: monitoringEnabled ? Brand.controlAccent : .secondary)
@@ -42,7 +42,7 @@ struct FolderWatchSettingsView: View {
                             .font(.system(size: 12, weight: .semibold))
                         Text(monitoringEnabled ? statusText : "已暂停所有监控规则")
                             .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                     }
 
                     Spacer(minLength: 8)
@@ -61,17 +61,10 @@ struct FolderWatchSettingsView: View {
                     .accessibilityLabel("启用文件夹监控")
                 }
 
-                HStack(spacing: 6) {
-                    Label("事件驱动", systemImage: "bolt.fill")
-                    Text("·")
-                    Text("默认静默 10 秒并检查文件占用")
-                }
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(.tertiary)
-
-                Text("需保持 WeClaw Send 运行；建议开启登录时自动启动。")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.tertiary)
+                Text("新文件默认等待 10 秒再处理。监控需保持 WeClaw Send 运行。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 8) {
                     Button(action: addFolders) {
@@ -84,7 +77,7 @@ struct FolderWatchSettingsView: View {
 
                     Text("可添加多个文件夹，每条规则独立设置")
                         .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
 
                     Spacer(minLength: 0)
                 }
@@ -93,7 +86,7 @@ struct FolderWatchSettingsView: View {
     }
 
     private var emptyState: some View {
-        SectionCard {
+        monitorCard {
             HStack(spacing: 10) {
                 Image(systemName: "folder.badge.questionmark")
                     .font(.system(size: 17, weight: .medium))
@@ -106,7 +99,7 @@ struct FolderWatchSettingsView: View {
                         .font(.system(size: 11, weight: .medium))
                     Text("添加一个文件夹后，新增文件会按规则发送或进入文件篮")
                         .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -115,7 +108,7 @@ struct FolderWatchSettingsView: View {
     }
 
     private var rulesCard: some View {
-        SectionCard {
+        monitorCard {
             VStack(alignment: .leading, spacing: 0) {
                 sectionHeading("监控规则", detail: "\(store.rules.count) 个文件夹")
 
@@ -150,62 +143,62 @@ struct FolderWatchSettingsView: View {
     }
 
     private var recentRecordsCard: some View {
-        SectionCard {
+        monitorCard {
             VStack(alignment: .leading, spacing: 8) {
                 sectionHeading("最近处理", detail: "最多显示 5 条")
 
-                if store.records.isEmpty {
-                    Text("尚未处理文件")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .padding(.vertical, 2)
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(Array(store.records.prefix(5).enumerated()), id: \.element.id) { index, record in
-                            if index > 0 {
-                                Divider().opacity(0.24)
-                            }
-
-                            HStack(spacing: 8) {
-                                Image(systemName: recordStatusSystemImage(record.status))
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(recordStatusColor(record.status))
-                                    .frame(width: 20, height: 20)
-                                    .background(Circle().fill(recordStatusColor(record.status).opacity(0.12)))
-
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(record.fileName)
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Text(recordDetail(record))
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(.tertiary)
-                                        .lineLimit(1)
-                                }
-
-                                Spacer(minLength: 5)
-                                Text(recordStatusTitle(record.status))
-                                    .font(.system(size: 9.5, weight: .medium))
-                                    .foregroundStyle(recordStatusColor(record.status))
-                            }
-                            .padding(.vertical, 5)
+                VStack(spacing: 0) {
+                    ForEach(Array(store.records.prefix(5).enumerated()), id: \.element.id) { index, record in
+                        if index > 0 {
+                            Divider().opacity(0.24)
                         }
+
+                        HStack(spacing: 8) {
+                            Image(systemName: recordStatusSystemImage(record.status))
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(recordStatusColor(record.status))
+                                .frame(width: 20, height: 20)
+                                .background(Circle().fill(recordStatusColor(record.status).opacity(0.12)))
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(record.fileName)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text(recordDetail(record))
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 5)
+                            Text(recordStatusTitle(record.status))
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(recordStatusColor(record.status))
+                        }
+                        .padding(.vertical, 5)
                     }
                 }
             }
         }
     }
 
+    private func monitorCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Brand.surface, in: RoundedRectangle(cornerRadius: Brand.radiusCard))
+    }
+
     private func sectionHeading(_ title: String, detail: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 11.5, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             Text(detail)
                 .font(.system(size: 9))
-                .foregroundStyle(.quaternary)
+                .foregroundStyle(.secondary)
         }
         .padding(.bottom, 5)
     }
@@ -279,7 +272,7 @@ private struct FolderWatchRouteRow: View {
             HStack(spacing: 6) {
                 Text("\(index + 1)")
                     .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .frame(width: 15, height: 15)
                     .background(Color.primary.opacity(0.05), in: Circle())
 
@@ -319,7 +312,7 @@ private struct FolderWatchRouteRow: View {
 
                 Image(systemName: "arrow.right")
                     .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.quaternary)
+                    .foregroundStyle(.secondary)
 
                 Menu {
                     Button {
@@ -578,7 +571,7 @@ private struct FolderWatchRuleRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("文件类型分流")
                     .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 Button(action: addRoute) {
                     Label("添加分流", systemImage: "plus")
@@ -616,7 +609,7 @@ private struct FolderWatchRuleRow: View {
             HStack(spacing: 8) {
                 Text(rule.includesSubfolders ? "包含所有子目录中的新增文件" : "仅监控当前文件夹")
                     .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
 
                 Spacer(minLength: 4)

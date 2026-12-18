@@ -98,6 +98,7 @@ swiftc \
     "$ROOT/Sources/WeClawSend/WeChatCredentials.swift" \
     "$ROOT/Sources/WeClawSend/WeChatCrypto.swift" \
     "$ROOT/Sources/WeClawInboxPaths/InboxStoragePaths.swift" \
+    "$ROOT/Sources/WeClawSend/WeClawSettingsPage.swift" \
     "$ROOT/Sources/WeClawSend/WeChatInbox.swift" \
     "$ROOT/Sources/WeClawSend/ScheduledSendPlan.swift" \
     "$ROOT/Sources/WeClawSend/WeChatService.swift" \

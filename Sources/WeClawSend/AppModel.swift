@@ -137,6 +137,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var pendingSendSelection: PendingSendSelection?
     @Published var isDropTargeted = false
     @Published var showsServices = false
+    @Published var settingsPage: WeClawSettingsPage = .connection
+
+    func openSettings(_ page: WeClawSettingsPage? = nil) {
+        if let page { settingsPage = page }
+        showsInbox = false
+        showsServices = true
+    }
     @Published var presentedError: String?
     @Published private(set) var transientNotice: String?
     @Published var loginQRCodeContent: String?
@@ -990,7 +997,7 @@ final class AppModel: ObservableObject {
 
     func showAppUpdateDetails() {
         dismissAppUpdateNotice()
-        showsServices = true
+        openSettings(.application)
     }
 
     func refreshAllUpdateStatuses(forceRefresh: Bool = false) async {
@@ -1487,7 +1494,7 @@ final class AppModel: ObservableObject {
         guard !requests.isEmpty else { return false }
 
         if !weChatStatus.isOnline {
-            showsServices = true
+            openSettings(.connection)
             showTransientNotice("请先登录微信后再发送文件")
             return false
         }
@@ -1834,7 +1841,7 @@ final class AppModel: ObservableObject {
     func retry(_ transfer: TransferRecord) {
         guard transfer.status == .failed else { return }
         guard weChatStatus.isOnline else {
-            showsServices = true
+            openSettings(.connection)
             showTransientNotice("请先登录微信后再重新发送")
             return
         }

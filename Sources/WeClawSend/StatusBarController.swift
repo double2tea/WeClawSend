@@ -142,6 +142,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         popover.delegate = self
         self.statusItem = statusItem
         observeMenuBarActivity()
+        model.$showsServices.combineLatest(model.$showsInbox)
+            .map { $0 && !$1 }
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] usesSettingsWidth in
+                self?.applyPopoverWidth(settings: usesSettingsWidth)
+            }
+            .store(in: &statusItemCancellables)
+
 
         shelfActivationController.onShortcut = { [weak self] in
             self?.popover.close()
@@ -332,8 +341,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             closeOpenPanel()
         }
         guard !popover.isShown, let dropView = statusDropView else { return }
+        applyPopoverWidth(settings: model.showsServices && !model.showsInbox)
         popover.show(relativeTo: dropView.bounds, of: dropView, preferredEdge: .minY)
         makePopoverKey()
+    }
+
+    private func applyPopoverWidth(settings: Bool) {
+        let size = NSSize(width: settings ? Brand.settingsWidth : Brand.panelWidth, height: Brand.panelHeight)
+        if popover.contentSize != size { popover.contentSize = size }
     }
 
     private func isPointerOverStatusItem(_ point: NSPoint) -> Bool {
@@ -891,7 +906,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
     @objc private func openSettingsFromMenu() {
         closeOpenPanel()
-        model.showsServices = true
+        model.openSettings()
         showPopover()
     }
 

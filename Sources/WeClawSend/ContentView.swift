@@ -61,7 +61,8 @@ struct ContentView: View {
                     .animation(reduceMotion ? nil : Brand.Motion.page, value: model.pendingSendSelection)
             }
         }
-        .frame(width: Brand.panelWidth, height: Brand.panelHeight)
+        .frame(width: model.showsServices && !model.showsInbox ? Brand.settingsWidth : Brand.panelWidth,
+               height: Brand.panelHeight)
         .background(Brand.panelSurface)
         .overlay(alignment: .top) {
             if let notice = model.transientNotice {
@@ -335,7 +336,7 @@ struct ContentView: View {
                 }
                 Button {
                     model.queueHoverSelection = nil
-                    model.showsServices = true
+                    model.openSettings()
                 } label: {
                     toolbarIcon("ellipsis")
                         .overlay(alignment: .topTrailing) {
@@ -515,7 +516,7 @@ struct ContentView: View {
         if model.isReady || model.sendDefaultBehavior != .immediate {
             chooseFiles()
         } else {
-            model.showsServices = true
+            model.openSettings(.connection)
         }
     }
 
@@ -944,7 +945,7 @@ struct ContentView: View {
         HStack(spacing: 0) {
             if !model.isReady {
                 Button("登录微信") {
-                    model.showsServices = true
+                    model.openSettings(.connection)
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 12, weight: .medium))

@@ -173,15 +173,16 @@ struct WeChatInboxView: View {
     }
 
     private func openSettings() {
-        model.showsInbox = false
-        model.showsServices = true
+        model.openSettings(.inbox)
     }
 
     private func emptyWithSettings(_ title: String, subtitle: String) -> some View {
         VStack(spacing: 12) {
             emptyState(title, subtitle: subtitle)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("前往设置", action: openSettings)
+            Button("前往设置") {
+                model.openSettings(model.weChatStatus.isOnline ? .inbox : .connection)
+            }
                 .buttonStyle(PanelActionStyle(role: .tonal))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -193,7 +194,7 @@ struct WeChatInboxView: View {
             if !model.weChatStatus.isOnline {
                 emptyWithSettings("还未连接微信", subtitle: "在设置里扫码登录后，这里会显示发给 ClawBot 的附件。")
             } else if !model.inboxEnabled {
-                emptyWithSettings("收件已暂停", subtitle: "可在「设置 → 常用」恢复接收新附件。")
+                emptyWithSettings("收件已暂停", subtitle: "可在「设置 → 收件箱」恢复接收新附件。")
             } else {
                 emptyState("还没有收到附件", subtitle: "发给 ClawBot 的文件会保存在这台 Mac。")
             }

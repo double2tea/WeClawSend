@@ -2,62 +2,36 @@ import AppKit
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-private enum ServicesPage: String, CaseIterable, Identifiable {
-    case general
-    case baskets
-    case conversion
-    case monitoring
-    case integrations
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .general: "常用"
-        case .baskets: "文件篮"
-        case .conversion: "转换"
-        case .monitoring: "监控"
-        case .integrations: "集成"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .general: "slider.horizontal.3"
-        case .baskets: "rectangle.stack"
-        case .conversion: "arrow.triangle.2.circlepath"
-        case .monitoring: "folder.badge.gearshape"
-        case .integrations: "puzzlepiece.extension"
-        }
-    }
-}
-
 struct ServicesView: View {
     @ObservedObject var model: AppModel
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsDefaultDelayPicker = false
-    @State private var page: ServicesPage = .general
-    @State private var hoveredPage: ServicesPage?
+    @State private var hoveredPage: WeClawSettingsPage?
     private static let qrContext = CIContext()
 
-    init(model: AppModel) {
-        self.model = model
+    private var page: WeClawSettingsPage {
 #if DEBUG
-        let initialPage = ProcessInfo.processInfo.environment["WECLAW_SETTINGS_QA_PAGE"]
-            .flatMap(ServicesPage.init(rawValue:)) ?? .general
-        _page = State(initialValue: initialPage)
+        if let raw = ProcessInfo.processInfo.environment["WECLAW_SETTINGS_QA_PAGE"],
+           let debugPage = WeClawSettingsPage(rawValue: raw) { return debugPage }
 #endif
+        return model.settingsPage
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider().opacity(0.4)
-            settingsTabBar
-            settingsContent
-            Divider().opacity(0.4)
-            footer
+            PanelPageHeader(title: "设置", back: { model.showsServices = false }) { EmptyView() }
+            Divider().opacity(0.45)
+            HStack(spacing: 0) {
+                sidebar
+                Divider().opacity(0.55)
+                VStack(spacing: 0) {
+                    detailHeader
+                    settingsContent
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            }
         }
         .onAppear {
             model.refreshLaunchAtLogin()
@@ -73,107 +47,138 @@ struct ServicesView: View {
         }
     }
 
-    private var settingsTabBar: some View {
-        HStack(spacing: 3) {
-            ForEach(ServicesPage.allCases) { option in
-                let selected = page == option
-                Button {
-                    page = option
-                } label: {
-                    Text(option.title)
-                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.primary : Color.secondary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7)
-                                .fill(selected ? Brand.surface : .clear)
-                        )
-                        .overlay(alignment: .bottom) {
-                            if selected {
-                                Capsule()
-                                    .fill(Brand.accent.opacity(0.65))
-                                    .frame(width: 14, height: 2)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    hoveredPage = hovering ? option : (hoveredPage == option ? nil : hoveredPage)
-                }
-                .background {
-                    if !selected && hoveredPage == option {
-                        RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.045))
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            ForEach(WeClawSettingsPage.Group.allCases) { group in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(group.rawValue)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 9)
+                        .padding(.bottom, 2)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(group.pages) { option in
+                        sidebarButton(option)
                     }
                 }
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
+            Spacer(minLength: 4)
+            footer
         }
-        .padding(.horizontal, Brand.pageInset)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 14)
+        .frame(width: 112)
+        .frame(maxHeight: .infinity)
+        .background(Brand.surface.opacity(0.50))
     }
 
-    @ViewBuilder
-    private var settingsContent: some View {
-        Group {
-            if page == .conversion {
-                BasketConversionSettingsView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        switch page {
-                        case .general:
-                            weChatSection
-                            inboxSettingsSection
-                            settingsSection
-                        case .baskets:
-                            shelfSettingsSection
-                        case .conversion:
-                            EmptyView()
-                        case .monitoring:
-                            folderWatchSettingsSection
-                        case .integrations:
-                            localAPISection
-                            mcpIntegrationSection
-                            updatesAndIntegrationsSection
-                            feedbackSection
-                        }
-                    }
-                    .padding(.horizontal, Brand.pageInset)
-                    .padding(.vertical, 10)
+    private func sidebarButton(_ option: WeClawSettingsPage) -> some View {
+        let selected = page == option
+        return Button {
+            model.settingsPage = option
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: option.systemImage)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 15)
+                    .accessibilityHidden(true)
+                Text(option.title)
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                Spacer(minLength: 1)
+            }
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .padding(.horizontal, 9)
+            .frame(height: 31, alignment: .leading)
+            .background {
+                if selected || hoveredPage == option {
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(selected ? Brand.tabPillFill : Color.primary.opacity(0.05))
                 }
-                .background(CompactScrollViewConfigurator())
-                .id(page)
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { hoveredPage = option }
+            else if hoveredPage == option { hoveredPage = nil }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var header: some View {
-        PanelPageHeader(title: "设置", back: { model.showsServices = false }) {
-            HStack(spacing: 4) {
+    private var detailHeader: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(page.title)
+                    .font(.system(size: 20, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(page.subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            if page == .connection || page == .integrations || page == .application {
                 Button {
                     Task {
-                        await model.refreshServices()
-                        await model.refreshAllUpdateStatuses(forceRefresh: true)
+                        if page == .application {
+                            await model.refreshAllUpdateStatuses(forceRefresh: true)
+                        } else {
+                            await model.refreshServices()
+                        }
                     }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
-                .help("刷新状态")
-                .accessibilityLabel("刷新状态")
-
-                Button {
-                    model.quit()
-                } label: {
-                    Image(systemName: "power")
-                }
-                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
-                .help("退出")
-                .accessibilityLabel("退出 WeClaw Send")
+                .help(page == .application ? "刷新更新状态" : "刷新连接状态")
+                .accessibilityLabel(page == .application ? "刷新更新状态" : "刷新连接状态")
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 17)
+        .padding(.top, 14)
+        .padding(.bottom, 11)
+    }
+
+    @ViewBuilder
+    private var settingsContent: some View {
+        if page == .conversion {
+            BasketConversionSettingsView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 10) {
+                    switch page {
+                    case .connection:
+                        weChatSection
+                    case .inbox:
+                        inboxSettingsSection
+                    case .sending:
+                        sendSettingsSection
+                        advancedSendSection
+                    case .baskets:
+                        shelfSettingsSection
+                    case .monitoring:
+                        folderWatchSettingsSection
+                    case .integrations:
+                        mcpIntegrationSection
+                        localAPISection
+                        editorIntegrationsSection
+                    case .application:
+                        appBehaviorSection
+                        updatesSection
+                        feedbackSection
+                        quitSection
+                    case .conversion:
+                        EmptyView()
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 1)
+                .padding(.bottom, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(CompactScrollViewConfigurator())
+            .id(page)
         }
     }
 
@@ -207,7 +212,9 @@ struct ServicesView: View {
                     }
                 }
 
-                Divider().opacity(0.35)
+                if model.loginStep != nil || model.isLoggingIn || !model.weChatStatus.isOnline {
+                    Divider().opacity(0.35)
+                }
 
                 if let loginStep = model.loginStep {
                     VStack(alignment: .leading, spacing: 5) {
@@ -343,6 +350,17 @@ struct ServicesView: View {
     private var inboxSettingsSection: some View {
         compactCard {
             VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Text("接收与存储")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("打开收件箱") {
+                        model.showsServices = false
+                        model.showsInbox = true
+                    }
+                    .buttonStyle(PanelActionStyle(role: .tonal))
+                }
                 settingRow(
                     icon: "tray.and.arrow.down",
                     title: "在本机收件",
@@ -426,180 +444,179 @@ struct ServicesView: View {
         model.setInboxDirectory(url)
     }
 
-    private var settingsSection: some View {
-        compactCard {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("应用设置")
+    private var appBehaviorSection: some View {
+        settingsGroup("启动与运行") {
+            settingRow(
+                icon: "power",
+                title: "登录时自动启动",
+                subtitle: "开机后菜单栏自动运行",
+                isOn: Binding(
+                    get: { model.launchAtLoginEnabled },
+                    set: { model.setLaunchAtLogin($0) }
+                )
+            )
+
+            if model.launchAtLoginRequiresApproval {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Brand.warning)
+                    Text("已被系统阻止，请在「登录项」中允许。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Brand.warning)
+                    Spacer(minLength: 4)
+                    Button("打开") {
+                        model.openLoginItemsSettings()
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11))
+                }
+                .padding(.vertical, 4)
+            }
+
+
+        }
+    }
+
+    private var sendSettingsSection: some View {
+        settingsGroup("发送偏好") {
+            HStack(spacing: 8) {
+                Image(systemName: "clock")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .padding(.bottom, 6)
-
-                settingRow(
-                    icon: "power",
-                    title: "登录时自动启动",
-                    subtitle: "开机后菜单栏自动运行",
-                    isOn: Binding(
-                        get: { model.launchAtLoginEnabled },
-                        set: { model.setLaunchAtLogin($0) }
-                    )
-                )
-
-                if model.launchAtLoginRequiresApproval {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Brand.warning)
-                        Text("已被系统阻止，请在「登录项」中允许。")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Brand.warning)
-                        Spacer(minLength: 4)
-                        Button("打开") {
-                            model.openLoginItemsSettings()
-                        }
-                        .buttonStyle(.link)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(Color.primary.opacity(0.05)))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("默认发送方式")
+                        .font(.system(size: 11.5, weight: .medium))
+                    Text(defaultSendBehaviorSubtitle)
                         .font(.system(size: 11))
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                Divider().opacity(0.35).padding(.vertical, 6)
-
-                settingRow(
-                    icon: "film",
-                    title: "发送时 .mp4 显示为 .m4v",
-                    subtitle: "只改微信附件名，不改本地文件",
-                    isOn: Binding(
-                        get: { model.autoRenameMP4ToM4V },
-                        set: { model.setAutoRenameMP4ToM4V($0) }
-                    )
-                )
-
-                Divider().opacity(0.35).padding(.vertical, 6)
-
-                settingRow(
-                    icon: "network",
-                    title: "上传时使用系统代理",
-                    subtitle: "默认直连上传；仅在必须经代理访问时开启",
-                    isOn: Binding(
-                        get: { model.cdnUploadUsesSystemProxy },
-                        set: { model.setCDNUsesSystemProxy($0) }
-                    )
-                )
-
-                Divider().opacity(0.35).padding(.vertical, 6)
-
-                settingRow(
-                    icon: "bell",
-                    title: "发送结果通知",
-                    subtitle: "系统横幅；多文件合并为一条，不逐条刷屏",
-                    isOn: Binding(
-                        get: { model.sendResultNotificationsEnabled },
-                        set: { model.setSendResultNotificationsEnabled($0) }
-                    )
-                )
-
-                Divider().opacity(0.35).padding(.vertical, 6)
-
-                HStack(spacing: 8) {
-                    Image(systemName: "clock")
-                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(Color.primary.opacity(0.05)))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("默认发送方式")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Text(defaultSendBehaviorSubtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Picker("默认发送方式", selection: Binding(
-                        get: { model.sendDefaultBehavior },
-                        set: { model.setSendDefaultBehavior($0) }
-                    )) {
-                        ForEach(SendDefaultBehavior.allCases) { behavior in
-                            Text(behavior.title).tag(behavior)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(width: 94)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 2)
-
-                if model.sendDefaultBehavior == .fixedDelay {
-                    HStack(spacing: 8) {
-                        Image(systemName: "timer")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(Circle().fill(Color.primary.opacity(0.05)))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("固定延时")
-                                .font(.system(size: 11.5, weight: .medium))
-                            Text("仅影响主界面点击选择与文件篮")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Menu {
-                            ForEach(ScheduledSendPreset.allCases) { preset in
-                                Button(preset.compactTitle) {
-                                    model.setSendDefaultDelaySeconds(preset.rawValue)
-                                }
-                            }
-                            Divider()
-                            Button("自定义分钟…") {
-                                showsDefaultDelayPicker = true
-                            }
-                        } label: {
-                            Text(ScheduledSendDelay.compactTitle(seconds: model.sendDefaultDelaySeconds))
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(Brand.accent)
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.visible)
-                        .fixedSize()
+                Spacer(minLength: 8)
+                Picker("默认发送方式", selection: Binding(
+                    get: { model.sendDefaultBehavior },
+                    set: { model.setSendDefaultBehavior($0) }
+                )) {
+                    ForEach(SendDefaultBehavior.allCases) { behavior in
+                        Text(behavior.title).tag(behavior)
                     }
-                    .padding(.top, 7)
                 }
-
-                Divider().opacity(0.35).padding(.vertical, 6)
-
-                HStack(spacing: 8) {
-                    Image(systemName: "externaldrive")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(Color.primary.opacity(0.05)))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("单文件大小上限")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Text("较大文件仍可能被微信服务拒绝")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Picker("单文件大小上限", selection: Binding(
-                        get: { model.sendSizeLimit },
-                        set: { model.setSendSizeLimit($0) }
-                    )) {
-                        ForEach(SendSizeLimit.allCases) { limit in
-                            Text(limit.title).tag(limit)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(width: 92)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 2)
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .frame(width: 94)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 2)
+
+            if model.sendDefaultBehavior == .fixedDelay {
+                HStack(spacing: 8) {
+                    Image(systemName: "timer")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Color.primary.opacity(0.05)))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("固定延时")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text("仅影响主界面点击选择与文件篮")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Menu {
+                        ForEach(ScheduledSendPreset.allCases) { preset in
+                            Button(preset.compactTitle) {
+                                model.setSendDefaultDelaySeconds(preset.rawValue)
+                            }
+                        }
+                        Divider()
+                        Button("自定义分钟…") {
+                            showsDefaultDelayPicker = true
+                        }
+                    } label: {
+                        Text(ScheduledSendDelay.compactTitle(seconds: model.sendDefaultDelaySeconds))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Brand.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.visible)
+                    .fixedSize()
+                }
+                .padding(.top, 7)
+            }
+
+            Divider().opacity(0.35).padding(.vertical, 6)
+
+            HStack(spacing: 8) {
+                Image(systemName: "externaldrive")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(Color.primary.opacity(0.05)))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("发送文件上限")
+                        .font(.system(size: 11.5, weight: .medium))
+                    Text("较大文件仍可能被微信服务拒绝")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Picker("发送文件上限", selection: Binding(
+                    get: { model.sendSizeLimit },
+                    set: { model.setSendSizeLimit($0) }
+                )) {
+                    ForEach(SendSizeLimit.allCases) { limit in
+                        Text(limit.title).tag(limit)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .frame(width: 92)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 2)
+
+            settingsDivider
+
+            settingRow(
+                icon: "bell",
+                title: "发送结果通知",
+                subtitle: "系统横幅；多文件合并为一条，不逐条刷屏",
+                isOn: Binding(
+                    get: { model.sendResultNotificationsEnabled },
+                    set: { model.setSendResultNotificationsEnabled($0) }
+                )
+            )
+        }
+    }
+
+    private var advancedSendSection: some View {
+        settingsGroup("兼容与网络") {
+            settingRow(
+                icon: "film",
+                title: "发送时 .mp4 显示为 .m4v",
+                subtitle: "只改微信附件名，不改本地文件",
+                isOn: Binding(
+                    get: { model.autoRenameMP4ToM4V },
+                    set: { model.setAutoRenameMP4ToM4V($0) }
+                )
+            )
+
+            settingsDivider
+
+            settingRow(
+                icon: "network",
+                title: "上传时使用系统代理",
+                subtitle: "默认直连上传；仅在必须经代理访问时开启",
+                isOn: Binding(
+                    get: { model.cdnUploadUsesSystemProxy },
+                    set: { model.setCDNUsesSystemProxy($0) }
+                )
+            )
         }
     }
 
@@ -1165,47 +1182,40 @@ struct ServicesView: View {
         .disabled(!isAvailable)
     }
 
-    private var updatesAndIntegrationsSection: some View {
-        compactCard {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("更新与编辑器集成")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 6)
+    private var updatesSection: some View {
+        settingsGroup("版本与更新") {
+            integrationActionRow(
+                icon: "arrow.down.circle",
+                title: "App 在线更新",
+                subtitle: model.appUpdateSubtitle,
+                buttonTitle: model.appUpdateButtonTitle,
+                isWorking: model.isAppUpdateBusy,
+                isDisabled: model.isCheckingAppUpdate,
+                action: model.updateApp
+            )
 
-                integrationActionRow(
-                    icon: "arrow.down.circle",
-                    title: "App 在线更新",
-                    subtitle: model.appUpdateSubtitle,
-                    buttonTitle: model.appUpdateButtonTitle,
-                    isWorking: model.isAppUpdateBusy,
-                    isDisabled: model.isCheckingAppUpdate,
-                    action: model.updateApp
+            Divider().opacity(0.35).padding(.vertical, 6)
+
+            settingRow(
+                icon: "testtube.2",
+                title: "接收内测版本",
+                subtitle: model.receivesBetaUpdates
+                    ? "已加入内测，App 与编辑器组件会检查测试版"
+                    : "开启后可更新到最新测试版，也可随时退出",
+                isOn: Binding(
+                    get: { model.receivesBetaUpdates },
+                    set: { model.setReceivesBetaUpdates($0) }
                 )
+            )
+            .disabled(model.isAppUpdateBusy || model.isUpdateOperationInProgress)
+        }
+    }
 
-                Divider().opacity(0.35).padding(.vertical, 6)
-
-                settingRow(
-                    icon: "testtube.2",
-                    title: "接收内测版本",
-                    subtitle: model.receivesBetaUpdates
-                        ? "已加入内测，App 与编辑器组件会检查测试版"
-                        : "开启后可更新到最新测试版，也可随时退出",
-                    isOn: Binding(
-                        get: { model.receivesBetaUpdates },
-                        set: { model.setReceivesBetaUpdates($0) }
-                    )
-                )
-                .disabled(model.isAppUpdateBusy || model.isUpdateOperationInProgress)
-
-                Divider().opacity(0.35).padding(.vertical, 6)
-
-                premierePluginIntegrationRow
-
-                Divider().opacity(0.35).padding(.vertical, 6)
-
-                daVinciScriptsIntegrationRow
-            }
+    private var editorIntegrationsSection: some View {
+        settingsGroup("剪辑软件") {
+            premierePluginIntegrationRow
+            settingsDivider
+            daVinciScriptsIntegrationRow
         }
     }
 
@@ -1236,28 +1246,53 @@ struct ServicesView: View {
                     isWorking: false,
                     action: { openURL(Brand.feedbackURL) }
                 )
+                settingsDivider
+                HStack {
+                    Text("项目与联系方式")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    SocialLinksView(appVersion: model.appVersion, includesWebsite: false)
+                }
             }
         }
     }
 
-    private var footer: some View {
+    private var quitSection: some View {
         HStack {
-            HStack(spacing: 6) {
-                Text("v\(model.appVersion)")
-                    .onTapGesture(count: 2) {
-                        guard NSEvent.modifierFlags.contains(.option) else { return }
-                        model.exportDiagnostics()
-                    }
-                    .help("版本 \(model.appVersion)")
-                    .accessibilityLabel("版本 \(model.appVersion)")
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
             Spacer()
-            SocialLinksView(appVersion: model.appVersion)
+            Button("退出 WeClaw Send") { model.quit() }
+                .buttonStyle(PanelActionStyle(role: .quiet))
         }
-        .padding(.horizontal, Brand.pageInset)
-        .frame(height: 38)
+    }
+
+    private var footer: some View {
+        Text("v\(model.appVersion)")
+            .font(.system(size: 9.5))
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .padding(.horizontal, 4)
+            .help("版本 \(model.appVersion)")
+            .onTapGesture(count: 2) {
+                guard NSEvent.modifierFlags.contains(.option) else { return }
+                model.exportDiagnostics()
+            }
+    }
+
+    private var settingsDivider: some View {
+        Divider().opacity(0.4).padding(.vertical, 6)
+    }
+
+    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        compactCard {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 8)
+                content()
+            }
+        }
     }
 
     private func settingRow(
@@ -1278,6 +1313,7 @@ struct ServicesView: View {
                 Text(subtitle)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             Toggle("", isOn: isOn)

@@ -17,7 +17,7 @@ public struct InboxStoragePaths: Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .unavailable: "保存目录不可用。请接回磁盘，或到「设置 → 常用」更换目录。"
+            case .unavailable: "保存目录不可用。请接回磁盘，或到「设置 → 收件箱」更换目录。"
             case .lowSpace: "保存磁盘空间不足，已暂停下载；释放空间或更换目录后会继续。"
             }
         }

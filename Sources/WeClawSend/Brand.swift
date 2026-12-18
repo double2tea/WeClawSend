@@ -68,6 +68,7 @@ enum Brand {
     static let fileDoc = Color.secondary
 
     static let panelWidth: CGFloat = 400
+    static let settingsWidth: CGFloat = 530
     static let panelHeight: CGFloat = 520
     static let pageInset: CGFloat = 16
     static let headerHeight: CGFloat = 50

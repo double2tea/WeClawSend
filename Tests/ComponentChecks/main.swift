@@ -55,6 +55,11 @@ final class FileIntakeArbiterTestCapture: @unchecked Sendable {
     }
 }
 
+let settingsRoutes = WeClawSettingsPage.Group.allCases.flatMap(\.pages)
+precondition(settingsRoutes == WeClawSettingsPage.allCases)
+precondition(Set(settingsRoutes).count == 8)
+precondition(WeClawSettingsPage.Group.messaging.pages == [.connection, .inbox, .sending])
+
 let folderWatchRule = FolderWatchRule(
     folderPath: "/tmp/WeClaw Watch/",
     includesSubfolders: true,
