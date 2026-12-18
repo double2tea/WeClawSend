@@ -52,6 +52,17 @@ jobs:
             | max_by(ltrimstr("v") | split(".") | map(tonumber))
             // error("no stable release found")
           ')"
+          # Do not advertise 3.0 while the stable download still points at an older release.
+          if [[ -f _site/required-release.json ]]; then
+            required_tag="$(jq -er '.minStableTag | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' _site/required-release.json)"
+            jq -en --arg latest "$latest_tag" --arg required "$required_tag" '
+              def version: ltrimstr("v") | split(".") | map(tonumber);
+              ($latest | version) >= ($required | version)
+            ' >/dev/null || {
+              echo "::error::Website requires $required_tag, but latest stable release is $latest_tag; production unchanged."
+              exit 1
+            }
+          fi
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$latest_tag" > _site/downloads/release.json
           app_archive="$(jq -er '[.assets[].name | select(. == "WeClaw-Send-macOS26.zip" or . == "WeClaw-Send.zip")] | if length == 1 then .[0] else error("Expected one app ZIP") end' _site/downloads/release.json)"
           production_tag="$(curl -fsSL https://weclaw-send.pages.dev/downloads/release.json \

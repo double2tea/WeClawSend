@@ -37,7 +37,7 @@
         <div>
           <p class="section-kicker">使用说明</p>
           <h1>从安装到<br>第一次发送</h1>
-          <p>不用命令行。扫码后完成会话绑定，或复用这台 Mac 已登录的 OpenClaw。</p>
+          <p>不用命令行。用手机微信扫码后，给 ClawBot 发一条消息完成绑定。</p>
         </div>
         <div class="quick-card">
           <p>快速开始</p>
@@ -56,6 +56,8 @@
           <a href="#install">安装</a>
           <a href="#first-use">微信登录</a>
           <a href="#send">发送文件</a>
+          <a href="#inbox">收件箱</a>
+          <a href="#mcp">本机 MCP</a>
           <a href="#baskets">文件篮</a>
           <a href="#settings">常用设置</a>
           <a href="#editors-guide">剪辑软件</a>
@@ -71,7 +73,7 @@
             <h2>安装</h2>
             <div class="requirement">
               <b>系统要求</b>
-              <span>macOS 26 或更新 · 已适配 macOS 27 · Apple 芯片 / Intel（仅 26）</span>
+              <span>macOS 26 或更新 · 根据系统版本选择 Apple 芯片或 Intel</span>
             </div>
             <ol class="instruction-list">
               <li><span>1</span><p>下载并打开 <a class="inline-link" href="/dl/dmg"><code>WeClaw-Send.dmg</code></a>；也可以<a class="inline-link" href="/dl/zip">下载 ZIP</a> 后解压。</p></li>
@@ -88,20 +90,16 @@
 
           <section id="first-use">
             <span class="chapter">02</span>
-            <h2>选择登录方式</h2>
-            <p>有两种方式：独立扫码，或复用这台 Mac 已登录的 OpenClaw。</p>
-            <div class="guide-media">
-              <img src="/assets/app-settings.png" alt="WeClaw Send 设置页">
-            </div>
-            <h3>独立扫码</h3>
+            <h2>扫码连接微信</h2>
+            <p>在「设置 → 连接」绑定 ClawBot。App 不需要微信网页版，也不依赖 OpenClaw。</p>
             <ol class="instruction-list">
               <li><span>1</span><p>点击菜单栏纸飞机，打开<strong>设置</strong>，再点击<strong>扫码登录</strong>。</p></li>
               <li><span>2</span><p>使用手机微信扫码并确认。如手机显示配对码，按提示填入并确认。</p></li>
               <li><span>3</span><p>在微信里给 ClawBot 发任意消息。应用取得可发送文件的会话后会显示“已连接”。</p></li>
             </ol>
             <div class="callout callout-blue">
-              <b>复用 OpenClaw</b>
-              <p>在“设置 → 登录方式”选择 OpenClaw。单账号会自动选中，多账号请手动选择。WeClaw Send 只读取当前账号和会话，发送时请保持 OpenClaw 运行。</p>
+              <b>从旧版升级</b>
+              <p>若旧版使用 OpenClaw 登录，请重新扫码。若有未完成的旧定时计划，请先在微信核对，只为未发送文件新建计划。</p>
             </div>
             <div class="callout callout-blue">
               <b>扫码后没有连接</b>
@@ -212,9 +210,28 @@
             </div>
           </section>
 
+          <section id="inbox">
+            <span class="chapter">3.0</span>
+            <h2>微信收件箱</h2>
+            <ol class="instruction-list">
+              <li><span>1</span><p>在「设置 → 收件箱」开启「在本机收件」。</p></li>
+              <li><span>2</span><p>把文件发给已绑定的 ClawBot。回到 Mac 的主面板，点「收件箱」。</p></li>
+              <li><span>3</span><p>用文件名、类型或状态查找附件。点眼睛可快速查看，更多操作里可在 Finder 定位。</p></li>
+            </ol>
+            <p>默认单件上限 512 MiB，可选 128、256、512 MiB 或 1 GiB。更改保存目录只影响之后下载的附件；空间不足会暂停下载，不会自动删除文件。微信没有投递的附件无法补收。</p>
+          </section>
+
+          <section id="mcp">
+            <span class="chapter">3.0</span>
+            <h2>本机 MCP</h2>
+            <p>在「设置 → 集成」配置 ChatGPT 桌面版、Claude Desktop、WorkBuddy 或 Antigravity；其他支持本机 STDIO 的 Agent 可以粘贴安装提示词或手动配置。</p>
+            <p>ChatGPT 桌面版使用原生本机 MCP，不需要插件。网页和手机不使用这份 Mac 本机配置。MCP 默认只把待发送项目放进文件篮；直发默认关闭。</p>
+          </section>
+
           <section id="settings">
             <span class="chapter">05</span>
-            <h2>常用设置</h2>
+            <h2>设置分类</h2>
+            <p>微信：连接、收件箱、发送。工作流：文件篮、转换、监控。管理：集成、应用。</p>
             <div class="setting-list">
               <article>
                 <h3>登录时自动启动</h3>
@@ -330,7 +347,7 @@
             </details>
             <details>
               <summary>能打开，但发不了</summary>
-              <p>确认设置中显示“已连接”，检查文件是否超过上限。短暂网络中断、超时或上游临时错误会自动重试最多 3 次；若使用 OpenClaw 登录，确认 OpenClaw 正在运行；若提示会话需要刷新，请给 ClawBot 发一条消息，应用取得新上下文后会自动重试。</p>
+              <p>确认设置中显示“已连接”，检查文件是否超过上限。短暂网络中断、超时或上游临时错误会自动重试最多 3 次；若提示会话需要刷新，请给 ClawBot 发一条消息，应用取得新上下文后会自动重试。</p>
             </details>
             <details>
               <summary>发送一直排队</summary>
@@ -368,7 +385,7 @@
             <ul class="check-list">
               <li>不设开发者自有云端存储，文件通过微信通道发到你自己的 ClawBot。</li>
               <li>独立登录的凭据、偏好和传输记录保存在 <code>~/Library/Application Support/WeClawSend/</code>。</li>
-              <li>选择 OpenClaw 登录时，只读使用其本机状态目录中的当前账号与会话，不复制或修改 OpenClaw 文件，也不收取微信消息。</li>
+              <li>收件箱只处理微信实际投递的新附件；即使暂停新收件，已配置的本机 MCP 仍能取得已保存附件的路径。</li>
               <li>可选本地接口默认关闭，只监听 <code>127.0.0.1:18790</code>，不会向局域网开放。</li>
               <li>普通菜单栏发送不依赖本地接口。</li>
             </ul>
@@ -377,8 +394,8 @@
           <section id="uninstall">
             <span class="chapter">09</span>
             <h2>退出与卸载</h2>
-            <p><strong>退出：</strong>菜单栏纸飞机 → 设置 → 退出。</p>
-            <p><strong>卸载：</strong>退出后，把“应用程序”中的 WeClaw Send 移到废纸篓。若要同时清除独立登录数据，再删除 <code>~/Library/Application Support/WeClawSend</code>；不会影响 OpenClaw 的本机数据。</p>
+            <p><strong>退出：</strong>菜单栏纸飞机右键 → 退出，或「设置 → 应用」中退出。</p>
+            <p><strong>卸载：</strong>退出后，把“应用程序”中的 WeClaw Send 移到废纸篓。该操作不会删除用户数据。若要清理收件箱、设置及登录记录，先备份重要附件、核对文件篮引用及自定义保存目录；清除默认数据目录也会移除其中保存的附件。</p>
           </section>
 
           <section id="feedback">

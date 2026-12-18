@@ -25,6 +25,7 @@
       </button>
       <nav class="site-nav" aria-label="主导航" data-nav>
         <a href="#film">视频教程</a>
+        <a href="#inbox">收件箱</a>
         <a href="#baskets">文件篮</a>
         <a href="#editors">剪辑软件</a>
         <a href="#privacy">隐私</a>
@@ -38,9 +39,9 @@
     <main id="main">
       <section class="hero section-shell">
         <div class="hero-copy reveal">
-          <p class="eyebrow">2.6.2 正式版 / 2.7.0 测试版 · macOS 26+ · 已适配 27</p>
+          <p class="eyebrow">3.0 正式版 · macOS 26+</p>
           <h1>导出完成<br>微信就收到</h1>
-          <p class="hero-lede">把 Mac 或剪辑软件导出的内容直接发到自己的微信，也可以先放进文件篮展开阅读、钉成提醒，再选择现在或稍后发送。</p>
+          <p class="hero-lede">把 Mac 或剪辑软件导出的文件发到自己的微信，也能把发给 ClawBot 的附件收进 Mac。文件篮支持暂存、转换和定时发送。</p>
           <div class="hero-actions">
             <a class="button button-primary" href="/dl/dmg">
               <span>下载最新版</span>
@@ -52,7 +53,7 @@
               <span>观看视频教程</span>
             </a>
           </div>
-          <p class="hero-meta">文件、文件夹与 macOS 包 · 独立扫码或复用 OpenClaw · MIT 开源</p>
+          <p class="hero-meta">微信扫码 · 本机收件 · MCP · MIT 开源</p>
         </div>
 
         <div class="hero-visual reveal" data-delay="1">
@@ -68,7 +69,7 @@
 
       <section class="basket-feature section-shell" id="baskets">
         <div class="basket-copy reveal">
-          <p class="section-kicker">2.7.0</p>
+          <p class="section-kicker">文件篮</p>
           <h2>先放进文件篮<br>发送也更安心</h2>
           <p>同时打开多个悬浮文件篮，收集文件、文件夹、macOS 包，也可粘贴文本便笺和图片。外部文件只保存路径引用；托管便笺由应用保存，删除篮且没有其它引用时会从本机移除。</p>
           <div class="basket-points">
@@ -129,8 +130,8 @@
             </div>
           </div>
           <div class="basket-version-note">
-            <span>2.7.0</span>
-            <p>文件篮支持音视频/图片/文档快捷转换与预设管理，新增文件夹批量转换与进度队列；支持 FFmpeg 免配一键安装与音视频轨道控制；2.6.2 默认直连微信 CDN 并支持系统代理回退。</p>
+            <span>从暂存到交付</span>
+            <p>转换结果留在文件篮，不会自动发送。定时任务会跳过已确认发送的文件；结果不明时先核对微信。</p>
           </div>
         </div>
       </section>
@@ -223,27 +224,34 @@
         </div>
       </section>
 
-      <section class="product-detail section-shell" id="openclaw">
+      <section class="product-detail section-shell" id="inbox">
         <div class="detail-visual reveal">
-          <div class="detail-frame">
-            <img src="/assets/app-settings.png" alt="WeClaw Send 设置页，包含本地接口与编辑器集成">
+          <div class="quick-card">
+            <p>微信收件箱</p>
+            <ol>
+              <li><span>1</span>在设置中开启收件</li>
+              <li><span>2</span>把附件发给你的 ClawBot</li>
+              <li><span>3</span>在 Mac 查找、预览或放进文件篮</li>
+            </ol>
+            <a class="button button-quiet" href="/guide.html#inbox">查看收件指南</a>
           </div>
         </div>
         <div class="detail-copy reveal" data-delay="1">
-          <p class="section-kicker">登录方式</p>
-          <h2>直接扫码，或复用 OpenClaw</h2>
+          <p class="section-kicker">3.0 新增</p>
+          <h2>微信里发，Mac 上收</h2>
           <div class="detail-list">
             <article>
-              <h3>独立扫码</h3>
-              <p>扫码确认后，给 ClawBot 发一条消息完成会话绑定。</p>
+              <h3>附件不再混在聊天里</h3>
+              <p>按日期查看，按文件名、类型或状态筛选。点一下即可预览已保存的附件。</p>
             </article>
             <article>
-              <h3>复用 OpenClaw</h3>
-              <p>这台 Mac 已登录 OpenClaw 时，选择账号即可，无需再扫码。</p>
+              <h3>保存位置自己选</h3>
+              <p>查看空间占用和剩余容量；空间不足会暂停下载，不会自动删除旧文件。</p>
             </article>
             <article>
-              <h3>只读使用</h3>
-              <p>WeClaw Send 只读取登录信息和会话，OpenClaw 仍负责登录和收消息。</p>
+              <h3>本机 Agent 也能取用</h3>
+              <p>通过 MCP 获取已保存附件的路径。发送默认只放进待确认文件篮，不会直接发到微信。</p>
+              <a class="text-link" href="/guide.html#mcp">查看 MCP 配置</a>
             </article>
           </div>
         </div>
@@ -254,7 +262,7 @@
           <div class="privacy-copy reveal">
             <p class="section-kicker">隐私</p>
             <h2>文件直接发给自己<br>登录数据留在本机</h2>
-            <p>文件通过微信发给自己，不经过开发者服务器。独立登录的数据保存在本机；复用 OpenClaw 时，只读取当前账号和会话。</p>
+            <p>文件通过微信通道传输，不经过开发者服务器。登录信息、收件索引和已保存附件留在本机；本机 MCP 可按授权取用附件路径。</p>
             <a class="text-link" href="/guide.html#privacy">了解本机数据与接口边界</a>
           </div>
           <div class="privacy-map reveal" data-delay="1" aria-label="文件传输路径：Mac 通过微信通道发送到自己的微信">
@@ -287,15 +295,15 @@
         <div class="faq-list">
           <details class="reveal">
             <summary>一定要安装 OpenClaw 吗<span>+</span></summary>
-            <p>不需要。WeClaw Send 可以直接扫码；已经在用 OpenClaw 时，选择复用就不用再扫码。</p>
+            <p>不需要。3.0 使用微信扫码登录，不再复用旧版 OpenClaw 登录。旧版用户升级后需重新扫码。</p>
           </details>
           <details class="reveal">
             <summary>为什么扫码后还没显示“已连接”<span>+</span></summary>
             <p>扫码确认后，再在微信里给 ClawBot 发任意消息。应用取得可发送文件的会话后，才会显示“已连接”。</p>
           </details>
           <details class="reveal">
-            <summary>复用 OpenClaw 时需要保持它运行吗<span>+</span></summary>
-            <p>需要。登录和收消息仍由 OpenClaw 管理，WeClaw Send 只读取当前账号和会话来发送文件。</p>
+            <summary>能补收历史聊天里的附件吗<span>+</span></summary>
+            <p>不能。收件箱只处理微信实际投递给已绑定 ClawBot 的新附件，不会读取聊天历史。</p>
           </details>
           <details class="reveal">
             <summary>首次打开被 macOS 拦截<span>+</span></summary>
@@ -314,8 +322,8 @@
             <p>可以。先选文件，再点一个预设时间即可加入待发送；自定义分钟后点确定。计划在“等待发送”区显示倒计时，可立即发送、改时间或取消。图片、视频和 PDF 显示内容缩略图，点缩略图或按空格预览。创建计划不要求微信当下在线；到点离线、文件缺失或文件发生变化时会进入“需要注意”，应用退出期间错过时间也不会在重启后静默补发。本地接口同步提供 <code>/scheduled-sends</code> 计划管理；<code>/send</code> 默认直接发送，也可设置为先加入文件篮。</p>
           </details>
           <details class="reveal">
-            <summary>2.6.2 与 2.7.0 有哪些新特性与改进<span>+</span></summary>
-            <p><strong>文件篮快捷转换与批量处理</strong>：支持在文件篮内对视频（MP4/MOV/MKV/WebM）、音频（M4A/MP3/WAV/AIFF/FLAC/Opus）、图片（JPG/PNG）和文档（TXT/Markdown/RTF/DOCX → PDF/TXT/RTF）以及 PDF 压缩进行快速处理；支持文件夹批量转换并保持层级，结果文件夹自动加入文件篮，原文件不改变。<br><br><strong>转换预设与 FFmpeg 一键配置</strong>：独立“转换”设置页内置 28 套常用模板，可自由新建、编辑、复制与启停独立预设；FFmpeg 支持本机检测与免终端一键自动安装，视频预设支持“保留全部轨道”或“仅音视频”避免未知数据轨冲突。<br><br><strong>网络与上传优化</strong>：2.6.2 修复开启系统代理时大文件 CDN 上传 500 问题，默认直连上传，并提供“上传时使用系统代理”开关与自动重试智能回退。<br><br><strong>系统适配与体验</strong>：全面适配 macOS 27 分层图标与 Liquid Glass，优化菜单栏响应与拖拽导出，提供 <code>weclaw</code> 命令行管理入口。</p>
+            <summary>3.0 有哪些变化<span>+</span></summary>
+            <p>新增微信收件箱、本机 MCP 和纵向设置。定时计划会逐件保存回执；如果结果不明，不会自动重发。升级后旧版未完成计划需先在微信核对再补发。</p>
           </details>
           <details class="reveal">
             <summary>在哪里看版本更新或提反馈<span>+</span></summary>
