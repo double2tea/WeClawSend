@@ -208,8 +208,8 @@ struct ContentView: View {
     // MARK: - Header（仅一处小 Logo）
 
     private var header: some View {
-        HStack(spacing: 10) {
-            BrandMark(size: 31, cornerRadius: 8)
+        HStack(spacing: 8) {
+            BrandMark(size: 21, cornerRadius: 5)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(Brand.name)
@@ -442,12 +442,12 @@ struct ContentView: View {
 
     private var dropZone: some View {
         Button(action: selectFilesFromDropZone) {
-            HStack(spacing: 11) {
+            HStack(spacing: 9) {
                 Image(systemName: dropZoneSymbol)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Brand.panelSurface)
-                    .frame(width: 36, height: 36)
-                    .background(Brand.accent, in: RoundedRectangle(cornerRadius: 9))
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(model.isDropTargeted ? Color.primary : Color.secondary)
+                    .frame(width: 21)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(dropZoneTitle)
                         .font(.system(size: 14, weight: .semibold))
@@ -457,13 +457,9 @@ struct ContentView: View {
                         .lineLimit(2)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity)
-            .frame(height: 68)
+            .frame(maxWidth: .infinity, minHeight: 56)
             .background(
                 RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous)
                     .fill(dropZoneBackground)
@@ -493,22 +489,11 @@ struct ContentView: View {
 
     private var scheduleEntry: some View {
         Button(action: chooseFilesForTiming) {
-            VStack(spacing: 4) {
-                Image(systemName: "clock")
-                    .font(.system(size: 14, weight: .medium))
-                Text("定时发送")
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .frame(width: 69, height: 68)
-            .background(Brand.surface, in: RoundedRectangle(cornerRadius: Brand.radiusCard))
-            .overlay {
-                RoundedRectangle(cornerRadius: Brand.radiusCard)
-                    .strokeBorder(Brand.hairline, lineWidth: 0.75)
-                    .allowsHitTesting(false)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: Brand.radiusCard))
+            Label("定时发送", systemImage: "clock")
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minHeight: 34)
         }
-        .buttonStyle(ScheduleEntryPressStyle())
+        .buttonStyle(PanelActionStyle(role: .quiet))
         .help("选择文件并设置发送时间")
         .accessibilityLabel("定时发送")
         .accessibilityHint("先选择文件，再设置发送时间")
@@ -997,16 +982,6 @@ struct PanelMoreMenu: View {
         .fixedSize()
         .help("更多操作与退出")
         .accessibilityLabel("更多操作与退出")
-    }
-}
-
-private struct ScheduleEntryPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(configuration.isPressed ? Color.primary : Color.secondary)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .animation(reduceMotion ? nil : Brand.Motion.hover, value: configuration.isPressed)
     }
 }
 
