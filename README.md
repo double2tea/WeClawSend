@@ -21,7 +21,7 @@
 
 <p align="center">
   <img src="docs/images/scheduled-send.png" width="48%" alt="WeClaw Send 2.2 主面板：等待发送任务、倒计时、立即发送、改时间和取消">
-  <img src="docs/images/settings-current.png" width="48%" alt="WeClaw Send 2.2 设置页：登录方式、通知、默认发送方式与文件上限">
+  <img src="website/assets/weclaw-3-settings.png" width="48%" alt="WeClaw Send 3.0 设置页：收件开关、保存目录、空间与下载上限（示例）">
 </p>
 
 ## 安装
