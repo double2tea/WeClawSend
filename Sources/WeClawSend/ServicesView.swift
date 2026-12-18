@@ -34,6 +34,7 @@ struct ServicesView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(reduceMotion ? nil : Brand.Motion.page, value: page)
+            settingsContactFooter
         }
         .onAppear {
             model.refreshLaunchAtLogin()
@@ -1197,16 +1198,29 @@ struct ServicesView: View {
                     isWorking: false,
                     action: { openURL(Brand.feedbackURL) }
                 )
-                settingsDivider
-                HStack {
-                    Text("项目与联系方式")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    SocialLinksView(appVersion: model.appVersion, includesWebsite: false)
-                }
             }
         }
+    }
+
+    /// Persistent across all settings categories; never part of their scroll or transition.
+    private var settingsContactFooter: some View {
+        VStack(spacing: 0) {
+            Divider().opacity(0.45)
+            HStack(spacing: 8) {
+                Text("项目与联系方式")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                SocialLinksView(appVersion: model.appVersion, includesWebsite: false)
+                    .fixedSize()
+            }
+            .padding(.horizontal, Brand.pageInset)
+            .frame(height: 40)
+        }
+        .background(Brand.panelSurface)
     }
 
     private var versionLabel: some View {
