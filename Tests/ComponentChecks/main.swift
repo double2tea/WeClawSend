@@ -1039,6 +1039,17 @@ let sendingNotchTransfer = TransferRecord(
     progress: 0.5,
     sentBytes: 5
 )
+var uploadSample = sendingNotchTransfer
+uploadSample.stage = .uploading
+uploadSample.progress = 0.9
+precondition(uploadSample.uploadFraction == 0.5)
+uploadSample.sentBytes = nil
+precondition(uploadSample.uploadFraction == nil)
+uploadSample.sentBytes = 10
+uploadSample.stage = .waitingForContext
+precondition(uploadSample.uploadFraction == nil)
+uploadSample.stage = .sending
+precondition(uploadSample.uploadFraction == nil)
 let queuedNotchTransfer = TransferRecord(
     path: notchSecondURL.path,
     fileName: notchSecondURL.lastPathComponent,

@@ -23,6 +23,14 @@ struct TransferRecord: Codable, Equatable, Sendable {
 
     var fileURL: URL { URL(fileURLWithPath: path) }
     var id: UUID { transferID }
+    // Service progress includes estimated preparation and submission weights.
+    // Only show a percentage while we have a byte count for the actual upload.
+    var uploadFraction: Double? {
+        guard status == .sending, stage == .uploading || stage == nil,
+              byteCount > 0, let sentBytes, sentBytes >= 0 else { return nil }
+        return min(1, Double(sentBytes) / Double(byteCount))
+    }
+
     var isTerminal: Bool { status == .sent || status == .failed }
 
     var isCancelled: Bool {

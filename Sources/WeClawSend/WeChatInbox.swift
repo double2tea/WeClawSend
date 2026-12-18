@@ -360,7 +360,11 @@ struct WeChatInboxStore: Sendable {
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: metadata(item.id).path)
     }
 
-    func download(_ item: WeChatInboxItem, limit: InboxFileLimit = .defaultLimit) async throws -> WeChatInboxItem {
+    func download(
+        _ item: WeChatInboxItem,
+        limit: InboxFileLimit = .defaultLimit,
+        onProgress: (@MainActor @Sendable (Double) -> Void)? = nil
+    ) async throws -> WeChatInboxItem {
         var result = item
         let fm = FileManager.default
         guard let reference = item.reference else { throw InboxFailure.invalidMedia }
@@ -408,6 +412,9 @@ struct WeChatInboxStore: Sendable {
         chunk.reserveCapacity(64 * 1024)
         var total = 0
         var nextSpaceCheck = 8 * 1024 * 1024
+        // Use the HTTP payload length, not the plaintext size of an encrypted attachment.
+        let length = response.expectedContentLength
+        var nextReport = ContinuousClock.now + .milliseconds(240)
         for try await byte in stream {
             total += 1
             guard total <= limit.bytes + 16 else { throw InboxFailure.fileLimit(limit.rawValue) }
@@ -420,6 +427,10 @@ struct WeChatInboxStore: Sendable {
                 }
                 try file.write(contentsOf: chunk)
                 chunk.removeAll(keepingCapacity: true)
+                if let onProgress, length > 0, total < length, ContinuousClock.now >= nextReport {
+                    await onProgress(Double(total) / Double(length))
+                    nextReport = .now + .milliseconds(200)
+                }
             }
         }
         try file.write(contentsOf: chunk)

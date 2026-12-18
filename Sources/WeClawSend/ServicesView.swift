@@ -27,8 +27,13 @@ struct ServicesView: View {
             }
             Divider().opacity(0.45)
             settingsTabs
-            settingsContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ZStack {
+                settingsContent
+                    .id(page)
+                    .transition(.opacity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(reduceMotion ? nil : Brand.Motion.page, value: page)
         }
         .onAppear {
             model.refreshLaunchAtLogin()
@@ -138,7 +143,6 @@ struct ServicesView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(CompactScrollViewConfigurator())
-            .id(page)
         }
     }
 
@@ -246,15 +250,14 @@ struct ServicesView: View {
                                 )
                             }
                         } else if model.isLoggingIn {
-                            ProgressView()
-                                .controlSize(.mini)
+                            InlineActivity(label: "等待微信确认")
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .transition(.opacity.combined(with: .offset(y: 4)))
                 } else if model.isLoggingIn {
                     HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
+                        InlineActivity(label: "正在登录微信")
                         Text(model.loginMessage.isEmpty ? "正在生成二维码…" : model.loginMessage)
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
@@ -1297,9 +1300,8 @@ struct ServicesView: View {
             }
             Spacer(minLength: 8)
             if isWorking {
-                ProgressView()
-                    .controlSize(.mini)
-                    .padding(.top, 4)
+                InlineActivity(label: "正在处理" + title)
+                    .padding(.top, 2)
             } else {
                 Button(buttonTitle, action: action)
                     .buttonStyle(.bordered)
@@ -1327,9 +1329,8 @@ struct ServicesView: View {
             }
             Spacer(minLength: 8)
             if model.isPremierePluginBusy {
-                ProgressView()
-                    .controlSize(.mini)
-                    .padding(.top, 4)
+                InlineActivity(label: "正在处理 Premiere Pro 插件")
+                    .padding(.top, 2)
             } else {
                 HStack(spacing: 6) {
                     if model.canUninstallPremierePlugin {
@@ -1369,9 +1370,8 @@ struct ServicesView: View {
             }
             Spacer(minLength: 8)
             if model.isDaVinciScriptsBusy {
-                ProgressView()
-                    .controlSize(.mini)
-                    .padding(.top, 4)
+                InlineActivity(label: "正在处理 DaVinci Resolve 脚本")
+                    .padding(.top, 2)
             } else {
                 HStack(spacing: 6) {
                     if model.canRevealDaVinciScripts {

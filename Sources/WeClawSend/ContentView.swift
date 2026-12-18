@@ -45,13 +45,20 @@ struct ContentView: View {
         self.fileBasketCommands = fileBasketCommands
     }
 
+    private enum Destination { case send, inbox, settings }
+
+    private var destination: Destination {
+        model.showsInbox ? .inbox : model.showsServices ? .settings : .send
+    }
+
     var body: some View {
-        Group {
-            if model.showsInbox {
-                WeChatInboxView(model: model)
-            } else if model.showsServices {
-                ServicesView(model: model)
-            } else {
+        ZStack {
+            switch destination {
+            case .inbox:
+                WeChatInboxView(model: model).transition(.opacity)
+            case .settings:
+                ServicesView(model: model).transition(.opacity)
+            case .send:
                 sendView
                     .overlay {
                         if let selection = model.pendingSendSelection {
@@ -59,8 +66,10 @@ struct ContentView: View {
                         }
                     }
                     .animation(reduceMotion ? nil : Brand.Motion.page, value: model.pendingSendSelection)
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : Brand.Motion.page, value: destination)
         .frame(width: Brand.panelWidth, height: Brand.panelHeight)
         .background(Brand.panelSurface)
         .overlay(alignment: .top) {
@@ -91,8 +100,8 @@ struct ContentView: View {
                 .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.transientNotice)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.appUpdateNotice)
+        .animation(reduceMotion ? nil : Brand.Motion.hover, value: model.transientNotice)
+        .animation(reduceMotion ? nil : Brand.Motion.hover, value: model.appUpdateNotice)
         .alert(
             Brand.name,
             isPresented: Binding(
@@ -164,11 +173,7 @@ struct ContentView: View {
                     .stroke(Brand.hairline, lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
-            .transition(
-                reduceMotion
-                    ? .opacity
-                    : .opacity.combined(with: .scale(scale: 0.96, anchor: .center))
-            )
+            .transition(.opacity)
         }
     }
 
@@ -478,7 +483,7 @@ struct ContentView: View {
         .contentShape(RoundedRectangle(cornerRadius: Brand.radiusCard, style: .continuous))
         .onHover { isDropHovered = $0 }
         .accessibilityLabel(dropZoneAccessibilityLabel)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.18, extraBounce: 0), value: dropZoneIsHighlighted)
+        .animation(reduceMotion ? nil : Brand.Motion.page, value: dropZoneIsHighlighted)
         .dropDestination(for: URL.self) { urls, _ in
             model.send(urls: urls)
         } isTargeted: { isTargeted in
@@ -799,7 +804,7 @@ struct ContentView: View {
             }
         }
         .animation(
-            reduceMotion ? nil : .easeOut(duration: 0.12),
+            reduceMotion ? nil : Brand.Motion.hover,
             value: model.queueSelection == .transfer(transfer.id) || hoveredTransferID == transfer.id
         )
         .help(
@@ -856,14 +861,11 @@ struct ContentView: View {
                 .truncationMode(.middle)
 
             if transfer.status == .sending {
-                if transfer.stage == .waitingForContext {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                        .tint(Brand.warning)
-                } else {
-                    ProgressView(value: transfer.progress ?? 0)
+                if let fraction = transfer.uploadFraction {
+                    ProgressView(value: fraction)
                         .progressViewStyle(.linear)
                         .tint(Brand.accent)
+                        .accessibilityLabel("上传进度")
                 }
                 Text(progressDetail(transfer))
                     .font(.system(size: 11.5))
@@ -911,7 +913,11 @@ struct ContentView: View {
             switch transfer.stage {
             case .waitingToSend: "等待提交"
             case .waitingForContext: "等待刷新"
-            default: "\(Int((transfer.progress ?? 0) * 100))%"
+            case .preparing: "准备中"
+            case .encrypting: "加密中"
+            case .sending: "提交中"
+            case .finished: "完成"
+            case .uploading, nil: transfer.uploadFraction.map { "\(Int($0 * 100))%" } ?? "发送中"
             }
         case .sent: "完成"
         case .failed: transfer.uncertainDelivery == true ? "待核对" : (transfer.isCancelled ? "已取消" : "失败")
@@ -928,21 +934,13 @@ struct ContentView: View {
     }
 
     private func progressDetail(_ transfer: TransferRecord) -> String {
-        let stage: String
-        switch transfer.stage {
-        case .preparing: stage = "准备"
-        case .encrypting: stage = "加密"
-        case .uploading: stage = "上传"
-        case .waitingToSend: stage = "等待微信提交"
-        case .sending: stage = "提交"
-        case .waitingForContext: stage = "请给 ClawBot 发一条消息，收到后自动继续"
-        case .finished: stage = "完成"
-        case nil: stage = "发送中"
+        if transfer.stage == .waitingForContext {
+            return "给 ClawBot 发一条消息即可继续"
         }
-        if let sent = transfer.sentBytes, sent > 0 {
-            return "\(stage) · \(formatBytes(sent)) / \(formatBytes(transfer.byteCount))"
+        if let sent = transfer.sentBytes, transfer.uploadFraction != nil {
+            return "上传 · \(formatBytes(sent)) / \(formatBytes(transfer.byteCount))"
         }
-        return "\(stage) · \(formatBytes(transfer.byteCount))"
+        return formatBytes(transfer.byteCount)
     }
 
     private var footer: some View {
@@ -955,7 +953,7 @@ struct ContentView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.primary)
             } else {
-                Text("就绪")
+                Text(model.hasActiveTransfers ? "任务处理中" : "就绪")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)

@@ -323,7 +323,7 @@ struct FFmpegSetupView: View {
                 Label(support.isAvailable ? "FFmpeg 已就绪" : "FFmpeg 扩展格式",
                       systemImage: support.isAvailable ? "checkmark.circle" : "shippingbox").fontWeight(.medium)
                 Spacer()
-                if support.isBusy { ProgressView().controlSize(.mini) }
+                if support.isBusy { InlineActivity(label: "正在处理 FFmpeg") }
                 Button("检测本机", action: support.detect).disabled(support.isBusy)
                 if !support.isAvailable {
                     Button("一键安装", action: support.install).disabled(support.isBusy)
@@ -436,9 +436,7 @@ struct BasketConversionBar: View {
                             .progressViewStyle(.linear)
                             .accessibilityLabel("转换进度")
                     } else {
-                        ProgressView()
-                            .controlSize(.small)
-                            .accessibilityLabel("正在处理文件")
+                        InlineActivity(label: "正在处理文件")
                     }
                     HStack {
                         Text(controller.isScanning ? "正在扫描文件夹…" : "已完成 \(controller.completedCount)/\(controller.totalCount) 个")

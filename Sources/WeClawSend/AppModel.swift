@@ -117,7 +117,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var inboxStoragePause: String?
     @Published private(set) var inboxItems: [WeChatInboxItem] = []
     @Published private(set) var inboxConnectionNotice: String?
-    @Published private(set) var inboxDownloadingID: String?
+    @Published private(set) var hasLoadedInbox = false
+    @Published private(set) var inboxDownloadFraction: Double?
+    @Published private(set) var inboxDownloadingID: String? {
+        didSet { if inboxDownloadFraction != nil { inboxDownloadFraction = nil } }
+    }
     @Published var showsInbox = false
     private var inboxPollTask: Task<Void, Never>?
     private var inboxDownloadTask: Task<Void, Never>?
@@ -556,7 +560,7 @@ final class AppModel: ObservableObject {
 
     var menuBarActivity: MenuBarActivity {
         MenuBarActivity.make(
-            sendingProgresses: recentTransfers.filter { $0.status == .sending }.map(\.progress),
+            sendingProgresses: recentTransfers.filter { $0.status == .sending }.map(\.uploadFraction),
             queuedCount: queuedTransferCount,
             scheduledCount: scheduledSendCount
         )
@@ -1337,6 +1341,7 @@ final class AppModel: ObservableObject {
         let previousPoll = inboxPollTask
         let previousDownload = inboxDownloadTask
         inboxItems = weChatInbox.items()
+        hasLoadedInbox = true
         inboxConnectionNotice = nil
         inboxStoragePause = nil
         inboxDownloadingID = nil
@@ -1376,7 +1381,10 @@ final class AppModel: ObservableObject {
                 }
                 self?.inboxDownloadingID = item.id
                 do {
-                    _ = try await store.download(item, limit: self?.inboxFileLimit ?? .defaultLimit)
+                    _ = try await store.download(item, limit: self?.inboxFileLimit ?? .defaultLimit) { [weak self] fraction in
+                        guard !Task.isCancelled, self?.inboxDownloadingID == item.id else { return }
+                        self?.inboxDownloadFraction = fraction
+                    }
                     if !Task.isCancelled { self?.inboxStoragePause = nil }
                 } catch let error as InboxStoragePaths.Failure {
                     guard !Task.isCancelled else { return }

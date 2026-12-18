@@ -192,7 +192,9 @@ struct WeChatInboxView: View {
     @ViewBuilder
     private func contentList(_ items: [WeChatInboxItem]) -> some View {
         if model.inboxItems.isEmpty {
-            if !model.weChatStatus.isOnline {
+            if !model.hasLoadedInbox {
+                InlineActivity(label: "正在读取收件箱", showsLabel: true)
+            } else if !model.weChatStatus.isOnline {
                 emptyWithSettings("还未连接微信", subtitle: "在设置里扫码登录后，这里会显示发给 ClawBot 的附件。")
             } else if !model.inboxEnabled {
                 emptyWithSettings("收件已暂停", subtitle: "可在「设置 → 收件箱」恢复接收新附件。")
@@ -305,9 +307,16 @@ struct WeChatInboxView: View {
                 .buttonStyle(PanelActionStyle(role: .warning))
                 .disabled(!model.inboxEnabled || !model.weChatStatus.isOnline)
             } else if model.inboxDownloadingID == item.id {
-                ProgressView()
-                    .controlSize(.mini)
-                    .accessibilityLabel("正在下载")
+                Group {
+                    if let fraction = model.inboxDownloadFraction {
+                        ProgressView(value: fraction)
+                            .progressViewStyle(.linear)
+                            .accessibilityLabel("附件下载进度")
+                    } else {
+                        InlineActivity(label: "正在下载附件")
+                    }
+                }
+                .frame(width: 64, alignment: .trailing)
             }
         }
         .padding(.horizontal, 2)
@@ -391,12 +400,14 @@ struct WeChatInboxView: View {
     }
 
     private var statusChipKind: StatusChip.Kind {
+        if !model.hasLoadedInbox { return .checking }
         if !model.weChatStatus.isOnline { return .offline }
         if model.inboxEnabled, model.inboxConnectionNotice == nil, model.inboxStoragePause == nil { return .ready }
         return .checking
     }
 
     private var statusChipText: String {
+        if !model.hasLoadedInbox { return "本机收件箱" }
         if !model.weChatStatus.isOnline { return "未登录" }
         if !model.inboxEnabled { return "已暂停" }
         if model.inboxStoragePause != nil { return "存储暂停" }
@@ -416,7 +427,11 @@ struct WeChatInboxView: View {
         } else if !model.inboxEnabled {
             parts.append("已暂停")
         } else if model.inboxDownloadingID == item.id {
-            parts.append("下载中")
+            if let fraction = model.inboxDownloadFraction {
+                parts.append("下载中 \(Int(fraction * 100))%")
+            } else {
+                parts.append("下载中")
+            }
         } else if let attempt = item.retryCount, item.retryAfter != nil {
             parts.append("等待自动重试（\(attempt)/3）")
         } else {

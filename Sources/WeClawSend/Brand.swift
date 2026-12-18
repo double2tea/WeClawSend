@@ -77,10 +77,11 @@ enum Brand {
     static let radiusChip: CGFloat = 100
 
     enum Motion {
-        static let hover = Animation.easeOut(duration: 0.12)
+        static let hover = Animation.easeOut(duration: 0.14)
         static let quick = Animation.smooth(duration: 0.16, extraBounce: 0)
-        static let page = Animation.timingCurve(0.32, 0.72, 0, 1, duration: 0.22)
-        static let panel = Animation.timingCurve(0.32, 0.72, 0, 1, duration: 0.24)
+        static let page = Animation.easeOut(duration: 0.18)
+        static let panelDuration: TimeInterval = 0.20
+        static let panel = Animation.timingCurve(0.32, 0.72, 0, 1, duration: panelDuration)
         static var windowTiming: CAMediaTimingFunction {
             CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
         }
@@ -329,6 +330,44 @@ struct PanelActionStyle: ButtonStyle {
                 .contentShape(shape)
                 .opacity(enabled ? 1 : 0.48)
                 .onHover { hovered = $0 }
+        }
+    }
+}
+
+
+/// Only mounted while work is active. SwiftUI cancels the delay when the task finishes.
+struct InlineActivity: View {
+    let label: String
+    var showsLabel = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ZStack {
+                if visible {
+                    if reduceMotion {
+                        Image(systemName: "hourglass")
+                    } else {
+                        ProgressView().controlSize(.mini)
+                    }
+                }
+            }
+            .frame(width: 14, height: 14)
+            if visible && showsLabel {
+                Text(label).font(.system(size: 12))
+            }
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityHidden(!visible)
+        .allowsHitTesting(false)
+        .task {
+            visible = false
+            do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+            guard !Task.isCancelled else { return }
+            visible = true
         }
     }
 }

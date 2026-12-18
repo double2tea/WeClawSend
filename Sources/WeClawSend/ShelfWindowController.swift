@@ -20,9 +20,9 @@ final class ShelfWindowController: NSObject, NSWindowDelegate {
     private enum Layout {
         static let expandedSize = NSSize(width: 340, height: 340)
         static let collapsedSize = NSSize(width: 248, height: 52)
-        static let animationDuration: TimeInterval = 0.24
+        static let animationDuration = Brand.Motion.panelDuration
         static let standardDismissalDuration: TimeInterval = 0.18
-        static let shakeDismissalDuration: TimeInterval = 0.26
+        static let shakeDismissalDuration = Brand.Motion.panelDuration
         static let pointerGap: CGFloat = 12
     }
 
@@ -227,7 +227,7 @@ final class ShelfWindowController: NSObject, NSWindowDelegate {
         let duration = style == .shake
             ? Layout.shakeDismissalDuration
             : Layout.standardDismissalDuration
-        let targetScale: CGFloat = style == .shake ? 0.84 : 0.96
+        let targetScale: CGFloat = style == .shake ? 0.97 : 0.98
         let layer = panel.contentView?.layer
         let currentTransform = layer?.presentation()?.transform ?? CATransform3DIdentity
         let currentOpacity = layer?.presentation()?.opacity ?? 1
@@ -769,41 +769,22 @@ final class ShelfWindowController: NSObject, NSWindowDelegate {
     private func animateAppearance(_ style: ShelfWindowAppearance) {
         isPresenting = true
         let layer = panel.contentView?.layer
-        let spring = CASpringAnimation(keyPath: "transform")
-        let fromScale: CGFloat
-        let fadeDuration: TimeInterval
-        switch style {
-        case .none:
-            isPresenting = false
-            return
-        case .standard:
-            fromScale = 0.9
-            fadeDuration = 0.3
-            spring.stiffness = 240
-            spring.damping = 31
-        case .shake:
-            fromScale = 0.82
-            fadeDuration = 0.34
-            spring.stiffness = 220
-            spring.damping = 28
-        }
-        spring.fromValue = NSValue(
-            caTransform3D: scaleTransform(fromScale)
-        )
-        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        spring.mass = 1
-        spring.initialVelocity = 0
-        spring.duration = spring.settlingDuration
-        layer?.add(spring, forKey: "shelfAppearanceScale")
+        let duration = Layout.animationDuration
+        let scale = CABasicAnimation(keyPath: "transform")
+        scale.fromValue = NSValue(caTransform3D: scaleTransform(style == .shake ? 0.97 : 0.98))
+        scale.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        scale.duration = duration
+        scale.timingFunction = Brand.Motion.windowTiming
+        layer?.add(scale, forKey: "shelfAppearanceScale")
 
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = 1
-        fade.duration = fadeDuration
-        fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+        fade.duration = duration
+        fade.timingFunction = scale.timingFunction
         layer?.add(fade, forKey: "shelfAppearanceOpacity")
         motionCompletionTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(spring.duration))
+            try? await Task.sleep(for: .seconds(duration))
             guard let self, !Task.isCancelled, self.isPresenting else { return }
             self.isPresenting = false
             self.motionCompletionTask = nil

@@ -30,7 +30,7 @@ final class StatusItemDropView: NSView {
     func setActivity(_ activity: MenuBarActivity) {
         let changed = activity != self.activity
         self.activity = activity
-        if activity.isIndeterminate {
+        if activity.isIndeterminate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             startSpin()
         } else {
             stopSpin()
@@ -179,6 +179,10 @@ final class StatusItemDropView: NSView {
         let timer = Timer(timeInterval: 1.0 / 24.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+                    self.stopSpin()
+                    return
+                }
                 self.spinAngle -= 14
                 if self.spinAngle < 0 { self.spinAngle += 360 }
                 self.needsDisplay = true

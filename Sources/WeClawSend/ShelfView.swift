@@ -126,7 +126,7 @@ struct ShelfView: View {
                 rootHeight = height
             }
             .animation(
-                reduceMotion ? nil : .smooth(duration: 0.2, extraBounce: 0),
+                reduceMotion ? nil : Brand.Motion.panel,
                 value: session.statusMessage
             )
             .onChange(of: session.removalRequestGeneration) { _, _ in
@@ -467,7 +467,7 @@ struct ShelfView: View {
     private var readerItemTransition: AnyTransition {
         guard !reduceMotion else { return .opacity }
         return .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: readerItemDirection * 12)),
+            insertion: .opacity.combined(with: .offset(y: readerItemDirection * 6)),
             removal: .opacity
         )
     }
@@ -736,7 +736,7 @@ struct ShelfView: View {
                     .help("折叠文件篮")
                     .accessibilityLabel("折叠\(shelf.title)")
                     .onHover { hovering in
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                        withAnimation(reduceMotion ? nil : Brand.Motion.hover) {
                             isTitleHovered = hovering
                         }
                     }
@@ -895,7 +895,7 @@ struct ShelfView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+            withAnimation(reduceMotion ? nil : Brand.Motion.hover) {
                 isActionsMenuHovered = hovering
             }
         }
@@ -953,7 +953,7 @@ struct ShelfView: View {
             .simultaneousGesture(addFilesFromEmptySpaceGesture)
             .onChange(of: session.selectedItemID) { _, newID in
                 guard marqueeRect == nil, let newID else { return }
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.2, extraBounce: 0)) {
+                withAnimation(reduceMotion ? nil : Brand.Motion.panel) {
                     proxy.scrollTo(newID, anchor: .center)
                 }
             }
@@ -1408,7 +1408,9 @@ struct ShelfView: View {
             } label: {
                 HStack(spacing: 5) {
                     if conversion.isRunning {
-                        ProgressView().controlSize(.mini)
+                        if conversion.progress == nil {
+                            InlineActivity(label: "正在转换")
+                        }
                         Text(conversion.isScanning || conversion.progress != nil || conversion.isCancelling
                              ? conversion.progressLabel : "转换中")
                             .monospacedDigit()
@@ -1786,7 +1788,7 @@ struct ShelfView: View {
         if targeted {
             conversionDraggedURLs = fileURLs(from: NSPasteboard(name: .drag))
         }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.18, extraBounce: 0)) {
+        withAnimation(reduceMotion ? nil : Brand.Motion.page) {
             isDropTargeted = targeted
         }
     }
@@ -1948,7 +1950,7 @@ private struct ShelfPressButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1)
             .opacity(configuration.isPressed ? 0.72 : 1)
             .animation(
-                reduceMotion ? nil : .smooth(duration: 0.16, extraBounce: 0),
+                reduceMotion ? nil : Brand.Motion.quick,
                 value: configuration.isPressed
             )
     }
@@ -2051,7 +2053,7 @@ private struct ShelfItemTile: View {
                         .font(.system(size: 15, weight: .semibold))
                         .padding(4)
                         .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
-                        .transition(.opacity.combined(with: .scale(scale: 0.72)))
+                        .transition(.opacity)
                 }
             }
 
@@ -2496,7 +2498,7 @@ struct FilePreviewHitTarget<Content: View>: View {
                 }
             }
             .scaleEffect(!reduceMotion && isHovered ? 1.04 : 1)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: isHovered)
+            .animation(reduceMotion ? nil : Brand.Motion.quick, value: isHovered)
             .onHover { isHovered = $0 }
             .onTapGesture(perform: preview)
             .help("预览")
