@@ -9,15 +9,13 @@
 <p align="center">原生 macOS 菜单栏应用 · 微信扫码登录 · 本机收件</p>
 
 <p align="center">
-  <a href="https://github.com/double2tea/WeClawSend/releases">下载当前稳定版</a> ·
+  <a href="https://github.com/double2tea/WeClawSend/releases">下载最新版</a> ·
   <a href="https://weclaw-send.pages.dev/">官方网站</a> ·
   <a href="docs/使用说明.md">使用说明</a> ·
   <a href="docs/INTEGRATION.md">本地接口</a>
 </p>
 
-> **发布状态：** 3.0.0（build 77）因界面回归暂停分发，当前稳定下载为 [2.6.2](https://github.com/double2tea/WeClawSend/releases/tag/v2.6.2)。2.6.2 不含微信收件箱和本机 MCP；依赖这两项的用户不建议直接降级。以下说明对应仓库中的 3.0 源码。
->
-> **3.0.0 的改动**：微信收件箱、本机 MCP、纵向设置与更稳妥的定时发送。旧版未完成的定时计划不会自动续发，请先核对微信。需 macOS 26+；macOS 14/15 用户继续使用 [2.5.4](https://github.com/double2tea/WeClawSend/releases/tag/v2.5.4)。
+> **3.0.0**：微信收件箱、本机 MCP、纵向设置与更稳妥的定时发送。旧版未完成的定时计划不会自动续发，请先核对微信。需 macOS 26+；macOS 14/15 用户继续使用 [2.5.4](https://github.com/double2tea/WeClawSend/releases/tag/v2.5.4)。
 
 ## 界面
 
