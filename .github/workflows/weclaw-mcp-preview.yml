@@ -1,9 +1,10 @@
-name: WeClaw Mac beta candidate
+name: WeClaw Mac candidate validation
 
 on:
   push:
     branches:
       - test/weclaw-ui-build64
+      - release/weclaw-3.0-candidate
   workflow_dispatch:
 
 permissions:
@@ -24,12 +25,16 @@ jobs:
         run: |
           echo "version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Info.plist)" >> "$GITHUB_OUTPUT"
           echo "build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' Resources/Info.plist)" >> "$GITHUB_OUTPUT"
-      - name: Save beta test bundle
+      - name: Save verified candidate packages
         uses: actions/upload-artifact@v4
         with:
           name: WeClaw-Send-${{ steps.candidate.outputs.version }}-build${{ steps.candidate.outputs.build }}-test
           path: |
             dist/WeClaw-Send-macOS26.zip
+            dist/WeClaw-Send*.dmg
+            dist/WeClaw-Send-Premiere-CEP12.zip
+            dist/WeClaw-Send-DaVinci-Resolve.zip
+            dist/WeClaw-Send-Components.json
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7
