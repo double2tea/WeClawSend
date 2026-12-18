@@ -5,6 +5,7 @@ on:
     branches:
       - test/weclaw-ui-build64
       - release/weclaw-3.0-candidate
+      - release/weclaw-3.0.1-candidate
   workflow_dispatch:
 
 permissions:
@@ -19,6 +20,9 @@ jobs:
       - name: Test
         run: ./scripts/test.sh
       - name: Build and validate macOS installer
+        env:
+          WECLAW_UPDATE_COUNT_ENDPOINT: https://weclaw-send.pages.dev/api/update-check
+          WECLAW_ACCOUNT_PRESENCE_ENDPOINT: https://weclaw-send.pages.dev/api/account-presence
         run: ./scripts/release.sh
       - name: Read candidate version
         id: candidate

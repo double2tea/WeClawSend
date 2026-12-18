@@ -15,13 +15,12 @@
   <a href="docs/INTEGRATION.md">本地接口</a>
 </p>
 
-> **3.0.0**：微信收件箱、本机 MCP、纵向设置与更稳妥的定时发送。旧版未完成的定时计划不会自动续发，请先核对微信。需 macOS 26+；macOS 14/15 用户继续使用 [2.5.4](https://github.com/double2tea/WeClawSend/releases/tag/v2.5.4)。
+> **3.0.1**：微信收件箱、紧凑菜单栏界面、本机 STDIO／HTTP MCP 和更稳妥的定时发送。旧版未完成的定时计划不会自动续发，请先核对微信。需 macOS 26+；macOS 14/15 用户继续使用 [2.5.4](https://github.com/double2tea/WeClawSend/releases/tag/v2.5.4)。
 
 ## 界面
 
 <p align="center">
   <img src="docs/images/scheduled-send.png" width="48%" alt="WeClaw Send 2.2 主面板：等待发送任务、倒计时、立即发送、改时间和取消">
-  <img src="website/assets/weclaw-3-settings.png" width="48%" alt="WeClaw Send 3.0 设置页：收件开关、保存目录、空间与下载上限（示例）">
 </p>
 
 ## 安装
@@ -116,6 +115,8 @@ WeClaw Send 不设自有文件中转服务器，不会向开发者上传文件�
 ## 微信收件箱
 
 在「设置 → 收件箱」开启「在本机收件」，再打开主面板的「收件箱」，在微信里向已绑定的 ClawBot 发送附件。普通文件保留安全的原文件名；图片、视频和语音保存微信实际投递的媒体，不承诺是原画质。可以在 Finder 中查看或加入文件篮；不会自动发送。默认单件上限是 512 MiB，在「设置 → 收件箱」可以修改上限和新附件保存目录；默认目录在你 Mac 用户的 Application Support。关闭收件保留已收文件。勿对该目录设置自动发送规则。微信未投递到 Bot 的内容无法补拉，不支持历史聊天，批量素材建议以一个 ZIP 附件发送。
+
+新附件会在收件箱图标上显示未读提示。已保存附件可快速查看，也可从更多菜单移到系统废纸篓；正在使用的副本不能移走，不影响微信原消息。
 
 旧版复用 OpenClaw 登录的用户须重新扫码。升级时暂停旧 OpenClaw 模式的文件夹监控；旧版未完成定时计划须先核对微信，不会自动续发；不会读取、复制或删除 OpenClaw 的账号资料。原来就在本 App 内扫码的用户保留本机登录。
 

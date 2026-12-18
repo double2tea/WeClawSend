@@ -216,7 +216,7 @@
             <ol class="instruction-list">
               <li><span>1</span><p>在「设置 → 收件箱」开启「在本机收件」。</p></li>
               <li><span>2</span><p>把文件发给已绑定的 ClawBot。回到 Mac 的主面板，点「收件箱」。</p></li>
-              <li><span>3</span><p>用文件名、类型或状态查找附件。点眼睛可快速查看，更多操作里可在 Finder 定位。</p></li>
+              <li><span>3</span><p>用文件名、类型或状态查找附件。点眼睛可快速查看，更多操作里可在 Finder 定位，或把未被使用的本机副本移到废纸篓。未读时收件箱图标会提示。</p></li>
             </ol>
             <p>默认单件上限 512 MiB，可选 128、256、512 MiB 或 1 GiB。更改保存目录只影响之后下载的附件；空间不足会暂停下载，不会自动删除文件。微信没有投递的附件无法补收。</p>
           </section>
@@ -225,16 +225,15 @@
             <span class="chapter">3.0</span>
             <h2>本机 MCP</h2>
             <p>在「设置 → 集成」配置 ChatGPT 桌面版、Claude Desktop、WorkBuddy 或 Antigravity；其他支持本机 STDIO 的 Agent 可以粘贴安装提示词或手动配置。</p>
-            <p>ChatGPT 桌面版使用原生本机 MCP，不需要插件。网页和手机不使用这份 Mac 本机配置。MCP 默认只把待发送项目放进文件篮；直发默认关闭。</p>
+            <p>ChatGPT 桌面版使用原生本机 MCP，不需要插件。网页和手机不使用这份 Mac 本机配置。MCP 默认只把待发送项目放进文件篮；直发默认关闭；一键安装不会覆盖现有配置。</p>
+            <p>支持自定义请求头的本机客户端也可用 HTTP：在「设置 → 集成」开启本地接口与「本机 HTTP MCP」，地址为 <code>http://127.0.0.1:18790/mcp</code>，在客户端凭证中配置 <code>Authorization: Bearer &lt;令牌&gt;</code>。默认关闭，不对浏览器、局域网或云端开放。</p>
           </section>
 
           <section id="settings">
             <span class="chapter">05</span>
             <h2>设置分类</h2>
             <p>微信：连接、收件箱、发送。工作流：文件篮、转换、监控。管理：集成、应用。</p>
-            <div class="guide-media">
-              <img src="/assets/weclaw-3-settings.png" alt="WeClaw Send 3.0 纵向设置，打开收件箱分类" width="1092" height="1072" loading="lazy">
-            </div>
+            <p>设置通过顶部标签切换，项目和联系方式固定在底部。</p>
             <div class="setting-list">
               <article>
                 <h3>登录时自动启动</h3>

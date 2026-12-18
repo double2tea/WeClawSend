@@ -36,19 +36,17 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.0.0</string>
+	<string>3.0.1</string>
 	<key>CFBundleVersion</key>
-	<string>77</string>
-	<key>WeClawReleaseChannel</key>
-	<string>stable</string>
+	<string>85</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSHighResolutionCapable</key>
-	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>用于在你按下 Finder 快捷键时读取当前所选文件，并执行发送或放入文件篮操作。</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
 	<key>NSServices</key>
 	<array>
 		<dict>
@@ -66,12 +64,12 @@
 				<key>NSApplicationIdentifier</key>
 				<string>com.apple.finder</string>
 			</dict>
-			<key>NSServiceDescription</key>
-			<string>立即发送 Finder 中选择的文件</string>
 			<key>NSSendFileTypes</key>
 			<array>
 				<string>public.item</string>
 			</array>
+			<key>NSServiceDescription</key>
+			<string>立即发送 Finder 中选择的文件</string>
 		</dict>
 		<dict>
 			<key>NSMenuItem</key>
@@ -88,13 +86,15 @@
 				<key>NSApplicationIdentifier</key>
 				<string>com.apple.finder</string>
 			</dict>
-			<key>NSServiceDescription</key>
-			<string>把 Finder 中选择的项目加入最近使用的文件篮</string>
 			<key>NSSendFileTypes</key>
 			<array>
 				<string>public.item</string>
 			</array>
+			<key>NSServiceDescription</key>
+			<string>把 Finder 中选择的项目加入最近使用的文件篮</string>
 		</dict>
 	</array>
+	<key>WeClawReleaseChannel</key>
+	<string>stable</string>
 </dict>
 </plist>
