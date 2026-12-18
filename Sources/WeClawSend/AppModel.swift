@@ -1388,7 +1388,7 @@ final class AppModel: ObservableObject {
         let basket = fileBaskets.recentBasketID.flatMap { fileBaskets.basket(id: $0) } ?? fileBaskets.createBasket()
         let count = basket.add(urls: [url])
         fileBaskets.markRecent(id: basket.id)
-        showTransientNotice(count > 0 ? "已放入「\(basket.title)」" : "已在「\(basket.title)」中")
+        showTransientNotice(count > 0 ? "已放进文件篮" : "文件已在文件篮中")
     }
 
     @discardableResult
@@ -2165,7 +2165,7 @@ final class AppModel: ObservableObject {
     private func handleLocalAPIRequest(_ request: SendRequest) async throws -> LocalAPISendOutcome {
         if request.mcpMode == .direct {
             guard mcpAllowDirectSend else {
-                throw BackendError.rejected("MCP 直发已关闭，请先入篮，或在 App 设置中授权")
+                throw BackendError.rejected("MCP 直发已关闭。可先放进文件篮，或在设置中开启直发。")
             }
             let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
             let file = URL(fileURLWithPath: request.filePath).standardizedFileURL

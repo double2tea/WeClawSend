@@ -126,6 +126,7 @@ struct ServicesView: View {
                         switch page {
                         case .general:
                             weChatSection
+                            inboxSettingsSection
                             settingsSection
                         case .baskets:
                             shelfSettingsSection
@@ -336,6 +337,20 @@ struct ServicesView: View {
             .animation(reduceMotion ? nil : Brand.Motion.quick, value: model.loginStep)
             .animation(reduceMotion ? nil : Brand.Motion.quick, value: model.isLoggingIn)
             .animation(reduceMotion ? nil : Brand.Motion.quick, value: model.weChatStatus.isOnline)
+        }
+    }
+
+    private var inboxSettingsSection: some View {
+        compactCard {
+            settingRow(
+                icon: "tray.and.arrow.down",
+                title: "在本机收件",
+                subtitle: "接收发给 ClawBot 的附件。关闭后保留已收文件。",
+                isOn: Binding(
+                    get: { model.inboxEnabled },
+                    set: { model.setInboxEnabled($0) }
+                )
+            )
         }
     }
 
@@ -619,7 +634,7 @@ struct ServicesView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("微信 MCP")
                             .font(.system(size: 12, weight: .semibold))
-                        Text("读取本机收件箱并默认入篮待确认")
+                        Text("读取本机收件箱；待发送文件默认放进文件篮")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
@@ -667,7 +682,7 @@ struct ServicesView: View {
                 settingRow(
                     icon: "paperplane",
                     title: "允许 MCP 直接发送",
-                    subtitle: "默认关闭；关闭时 MCP 只能入篮，不会把文件发到微信",
+                    subtitle: "关闭时只把文件放进文件篮，不会发到微信",
                     isOn: Binding(
                         get: { model.mcpAllowDirectSend },
                         set: { model.setMCPAllowDirectSend($0) }

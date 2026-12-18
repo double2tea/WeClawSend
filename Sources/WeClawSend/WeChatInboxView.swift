@@ -13,7 +13,7 @@ struct WeChatInboxView: View {
     @State private var checkGeneration = 0
 
     private enum Filter: String, CaseIterable {
-        case all = "全部", saved = "已保存", pending = "等待下载", failed = "需处理"
+        case all = "全部状态", saved = "已保存", pending = "等待下载", failed = "需处理"
     }
 
     private struct Filters: Hashable {
@@ -45,14 +45,12 @@ struct WeChatInboxView: View {
         return VStack(spacing: 0) {
             header
             Divider()
-            controlCard
-                .padding(.horizontal, Brand.pageInset)
-                .padding(.top, 10)
-                .padding(.bottom, 11)
             if !model.inboxItems.isEmpty {
                 searchControls(matchingCount: matching.count, counts: groups.mapValues(\.count))
                     .padding(.horizontal, Brand.pageInset)
-                    .padding(.bottom, 8)
+                    .padding(.top, 14)
+                    .padding(.bottom, 10)
+                Divider().opacity(0.55)
             }
             contentList(items)
                 .id(filters)
@@ -87,89 +85,41 @@ struct WeChatInboxView: View {
         }
     }
 
-    private var controlCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "tray")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(Color.primary.opacity(0.05)))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("在本机收件")
-                        .font(.system(size: 11.5, weight: .medium))
-                    Text(model.inboxConnectionNotice ?? (model.inboxEnabled ? "附件直接保存在这台 Mac" : "暂停接收新附件，已保存附件仍保留"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("搜索文件名", text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .accessibilityLabel("搜索文件名")
+                .focused($searchFocused)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
                 }
-                Spacer(minLength: 8)
-                Toggle("", isOn: Binding(
-                    get: { model.inboxEnabled },
-                    set: { model.setInboxEnabled($0) }
-                ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(Brand.controlAccent)
-                    .accessibilityLabel("在本机收件")
-            }
-
-            if !model.weChatStatus.isOnline {
-                Divider().opacity(0.35)
-                HStack(spacing: 8) {
-                    Text("需先扫码登录微信后才能收件")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 6)
-                    Button("扫码登录") {
-                        model.showsInbox = false
-                        model.showsServices = true
-                        model.beginWeChatLogin()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Brand.controlAccent)
-                    .controlSize(.small)
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清空搜索")
             }
         }
-        .padding(.horizontal, 2)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
+        .frame(height: 34)
+        .background(Brand.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(searchFocused ? Brand.controlAccent : Brand.hairline,
+                              lineWidth: searchFocused ? 1.25 : 0.7)
+                .allowsHitTesting(false)
+        }
     }
 
     private func searchControls(matchingCount: Int, counts: [Filter: Int]) -> some View {
-        VStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 12) {
+            searchField
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    TextField("搜索文件名", text: $query)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 11.5))
-                        .accessibilityLabel("搜索文件名")
-                        .focused($searchFocused)
-                    if !query.isEmpty {
-                        Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("清空搜索")
-                    }
-                }
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity)
-                .frame(height: 30)
-                .background(Brand.surface, in: RoundedRectangle(cornerRadius: 8))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(searchFocused ? Brand.controlAccent : Brand.hairline,
-                                      lineWidth: searchFocused ? 1.25 : 0.7)
-                        .allowsHitTesting(false)
-                }
-
                 Picker("按类型筛选", selection: $category) {
                     Text("全部类型").tag(Optional<InboxDisplayCategory>.none)
                     ForEach(InboxDisplayCategory.allCases, id: \.self) { type in
@@ -181,27 +131,55 @@ struct WeChatInboxView: View {
                 .pickerStyle(.menu)
                 .controlSize(.small)
                 .fixedSize()
-            }
-            Picker("按状态筛选", selection: $filter) {
-                ForEach(Filter.allCases, id: \.self) { option in
-                    let count = option == .all ? matchingCount : counts[option, default: 0]
-                    Text("\(option.rawValue) \(count)").tag(option)
+
+                Picker("按状态筛选", selection: $filter) {
+                    ForEach(Filter.allCases, id: \.self) { option in
+                        let count = option == .all ? matchingCount : counts[option, default: 0]
+                        Text(option == .all ? option.rawValue : "\(option.rawValue)（\(count)）")
+                            .tag(option)
+                    }
+                }
+                .labelsHidden()
+                .accessibilityLabel("按状态筛选")
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .fixedSize()
+
+                Spacer(minLength: 4)
+                if filter == .all, let count = counts[.failed], count > 0 {
+                    Button("需处理 \(count)") { filter = .failed }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Brand.danger)
+                        .help("只显示需要处理的附件")
+                        .accessibilityLabel("查看 \(count) 个需要处理的附件")
                 }
             }
-            .labelsHidden()
-            .accessibilityLabel("按状态筛选")
-            .pickerStyle(.segmented)
-            .controlSize(.small)
         }
+    }
+
+    private func openSettings() {
+        model.showsInbox = false
+        model.showsServices = true
+    }
+
+    private func emptyWithSettings(_ title: String, subtitle: String) -> some View {
+        VStack(spacing: 12) {
+            emptyState(title, subtitle: subtitle)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("前往设置", action: openSettings)
+                .buttonStyle(PanelActionStyle(role: .tonal))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
     private func contentList(_ items: [WeChatInboxItem]) -> some View {
         if model.inboxItems.isEmpty {
             if !model.weChatStatus.isOnline {
-                emptyState("还未连接微信", subtitle: "扫码登录后，发给 ClawBot 的附件会显示在这里。")
+                emptyWithSettings("还未连接微信", subtitle: "在设置里扫码登录后，这里会显示发给 ClawBot 的附件。")
             } else if !model.inboxEnabled {
-                emptyState("收件已暂停", subtitle: "打开「在本机收件」后开始接收新附件。")
+                emptyWithSettings("收件已暂停", subtitle: "可在「设置 → 常用」恢复接收新附件。")
             } else {
                 emptyState("还没有收到附件", subtitle: "发给 ClawBot 的文件会保存在这台 Mac。")
             }
@@ -301,40 +279,7 @@ struct WeChatInboxView: View {
             Spacer(minLength: 6)
 
             if item.saved, !missing {
-                HStack(spacing: 2) {
-                    Button {
-                        previewURL = model.inboxFileForAction(item)
-                        if previewURL == nil { checkGeneration += 1 }
-                    } label: {
-                        Image(systemName: "eye")
-                    }
-                    .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
-                    .help("快速查看附件")
-                    .accessibilityLabel("快速查看附件")
-
-                    Button {
-                        model.revealInboxItem(item)
-                        checkGeneration += 1
-                    } label: {
-                        Label("定位", systemImage: "folder")
-                            .labelStyle(.iconOnly)
-                    }
-                    .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
-                    .help("在 Finder 中显示附件")
-                    .accessibilityLabel("在 Finder 中显示")
-
-                    if model.shelfEnabled {
-                        Button {
-                            model.addInboxItemToBasket(item)
-                            checkGeneration += 1
-                        } label: {
-                            Label("入篮", systemImage: "tray.and.arrow.down")
-                        }
-                        .buttonStyle(PanelActionStyle(role: .tonal))
-                        .help("放入最近的文件篮，不发送")
-                        .accessibilityLabel("放入文件篮")
-                    }
-                }
+                savedActions(item)
             } else if item.failure != nil, item.reference != nil {
                 Button {
                     model.retryInboxItem(item)
@@ -354,6 +299,49 @@ struct WeChatInboxView: View {
         .overlay(alignment: .bottom) {
             Divider().padding(.leading, 38).allowsHitTesting(false)
         }
+    }
+
+    private func savedActions(_ item: WeChatInboxItem) -> some View {
+        HStack(spacing: 6) {
+            if model.shelfEnabled {
+                Button {
+                    model.addInboxItemToBasket(item)
+                    checkGeneration += 1
+                } label: {
+                    Image(systemName: "tray.and.arrow.down")
+                }
+                .buttonStyle(PanelActionStyle(role: .tonal, iconOnly: true))
+                .help("放进文件篮，不发送")
+                .accessibilityLabel("放进文件篮")
+            }
+
+            Menu {
+                Button {
+                    previewURL = model.inboxFileForAction(item)
+                    if previewURL == nil { checkGeneration += 1 }
+                } label: {
+                    Label("快速查看", systemImage: "eye")
+                }
+                Button {
+                    model.revealInboxItem(item)
+                    checkGeneration += 1
+                } label: {
+                    Label("在 Finder 中显示", systemImage: "folder")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 29, height: 29)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("更多操作")
+            .accessibilityLabel("附件更多操作")
+        }
+        .fixedSize()
     }
 
     private func footer(visibleCount: Int) -> some View {
