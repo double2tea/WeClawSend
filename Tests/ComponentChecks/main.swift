@@ -4333,21 +4333,21 @@ Task {
                 "WECLAW_FIXTURE_MCP_TOKEN": token
             ]
             client.arguments = ["-c", """
-                import asyncio, os, sys
-                from mcp import ClientSession
-                from mcp.client.streamable_http import streamablehttp_client
-                async def check():
-                    headers = {"Authorization": "Bearer " + os.environ["WECLAW_FIXTURE_MCP_TOKEN"]}
-                    async with streamablehttp_client(sys.argv[1], headers=headers, timeout=2) as (r, w, session):
-                        async with ClientSession(r, w) as client:
-                            info = await client.initialize()
-                            assert info.protocolVersion == "2025-11-25"
-                            tools = await client.list_tools()
-                            assert len(tools.tools) == 4 and session()
-                            status = await client.call_tool("weclaw_status", {})
-                            assert not status.isError, status
-                asyncio.run(check())
-                print("Official Python SDK successfully connected and called a tool")
+            import asyncio, os, sys
+            from mcp import ClientSession
+            from mcp.client.streamable_http import streamablehttp_client
+            async def check():
+                headers = {"Authorization": "Bearer " + os.environ["WECLAW_FIXTURE_MCP_TOKEN"]}
+                async with streamablehttp_client(sys.argv[1], headers=headers, timeout=2) as (r, w, session):
+                    async with ClientSession(r, w) as client:
+                        info = await client.initialize()
+                        assert info.protocolVersion == "2025-11-25"
+                        tools = await client.list_tools()
+                        assert len(tools.tools) == 4 and session()
+                        status = await client.call_tool("weclaw_status", {})
+                        assert not status.isError, status
+            asyncio.run(check())
+            print("Official Python SDK successfully connected and called a tool")
             """, address.absoluteString]
             try client.run()
             client.waitUntilExit()
