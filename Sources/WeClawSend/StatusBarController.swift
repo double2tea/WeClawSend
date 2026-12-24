@@ -1020,6 +1020,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard flags.isEmpty || flags == .function else { return false }
         if model.showsServices || model.showsInbox || model.pendingSendSelection != nil { return false }
+        guard model.queueHoverSelection != nil || model.queueSelection != nil
+                || QLPreviewPanel.shared()?.isVisible == true else { return false }
         toggleQueueQuickLook()
         return true
     }

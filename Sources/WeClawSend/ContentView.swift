@@ -25,11 +25,13 @@ struct ContentView: View {
     @State private var isDropHovered = false
     @State private var isDataSafetyHovered = false
     @State private var pendingBasketDeletion: FileBasketDeletionRequest?
-    @State private var pendingTransferDeletionID: UUID?
+    @State private var pendingTransferDeletionIDs: Set<UUID> = []
+    @State private var pendingUncertainDismissalID: UUID?
+    @State private var isSelectingTransfers = false
+    @State private var selectedTransferIDs: Set<UUID> = []
     private typealias TransferHistoryFilter = TransferQueuePresentation.Filter
-    @State private var transferFilter: TransferHistoryFilter = .all
+    @State private var transferFilter: TransferHistoryFilter = .active
     @State private var hoveredTransferFilter: TransferHistoryFilter?
-    @State private var showsClearHistoryConfirmation = false
 
     init(
         model: AppModel,
@@ -69,6 +71,7 @@ struct ContentView: View {
             }
         }
         .animation(reduceMotion ? nil : Brand.Motion.page, value: destination)
+        .onChange(of: destination) { _, _ in resetTransferSelection() }
         .frame(width: Brand.panelWidth, height: Brand.panelHeight)
         .background(Brand.popoverSurface)
         .overlay(alignment: .top) {
@@ -128,19 +131,33 @@ struct ContentView: View {
             Text(pendingBasketDeletionMessage)
         }
         .confirmationDialog(
-            "删除这条记录？",
+            "删除所选的 \(pendingTransferDeletionIDs.count) 条记录？",
             isPresented: Binding(
-                get: { pendingTransferDeletionID != nil },
-                set: { if !$0 { pendingTransferDeletionID = nil } }
+                get: { !pendingTransferDeletionIDs.isEmpty },
+                set: { if !$0 { pendingTransferDeletionIDs = [] } }
             ),
             titleVisibility: .visible
         ) {
             Button("删除记录", role: .destructive, action: confirmTransferDeletion)
             Button("取消", role: .cancel) {
-                pendingTransferDeletionID = nil
+                pendingTransferDeletionIDs = []
             }
         } message: {
             Text("只移除任务记录，不会删除 Finder 中的原文件；自动生成且不再使用的临时归档会一并清理。")
+        }
+        .confirmationDialog("已在微信核对发送结果？",
+                            isPresented: Binding(
+                                get: { pendingUncertainDismissalID != nil },
+                                set: { if !$0 { pendingUncertainDismissalID = nil } }
+                            ), titleVisibility: .visible) {
+            Button("已核对，删除记录", role: .destructive) {
+                if let id = pendingUncertainDismissalID {
+                    model.clearTransfers(ids: [id], acknowledgingUncertainty: true)
+                }
+                pendingUncertainDismissalID = nil
+            }
+        } message: {
+            Text("请先在微信中确认实际发送结果。此操作仅清除记录，不会重新发送任何文件。")
         }
     }
 
@@ -409,9 +426,11 @@ struct ContentView: View {
     }
 
     private func confirmTransferDeletion() {
-        guard let id = pendingTransferDeletionID else { return }
-        pendingTransferDeletionID = nil
-        model.clearTransfers(ids: Set([id]))
+        let ids = pendingTransferDeletionIDs
+        pendingTransferDeletionIDs = []
+        model.clearTransfers(ids: ids)
+        selectedTransferIDs.subtract(ids)
+        if selectedTransferIDs.isEmpty { isSelectingTransfers = false }
     }
 
     private var deletionDialogTitle: String {
@@ -580,30 +599,49 @@ struct ContentView: View {
     // MARK: - Transfers
 
     private func transferSectionHeader(_ queue: TransferQueuePresentation) -> some View {
-        let historyIDs = Set(queue.rows(in: .history).compactMap { row -> UUID? in
-            guard case let .transfer(record) = row else { return nil }
-            return record.id
-        })
+        let historyIDs = clearableIDs(queue, groups: [.history])
+        let failureIDs = clearableIDs(queue, groups: [.failed, .attention])
+        let visibleIDs = clearableIDs(queue, groups: transferFilter.groups)
+        let selection = selectedTransferIDs.intersection(visibleIDs)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("发送任务")
                     .font(.system(size: 13, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                if transferFilter == .all, !historyIDs.isEmpty {
-                    Button("清除历史…") { showsClearHistoryConfirmation = true }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .confirmationDialog("清除已完成和已取消的记录？",
-                                            isPresented: $showsClearHistoryConfirmation,
-                                            titleVisibility: .visible) {
-                            Button("清除历史", role: .destructive) { model.clearTransfers(ids: historyIDs) }
-                        } message: {
-                            Text("失败记录和等待发送的任务会保留。")
+                if isSelectingTransfers {
+                    Button("全选") { selectedTransferIDs = visibleIDs }
+                        .disabled(visibleIDs.isEmpty || visibleIDs == selection)
+                    Button("删除 \(selection.count)") { pendingTransferDeletionIDs = selection }
+                        .disabled(selection.isEmpty)
+                    Button("完成") { resetTransferSelection() }
+                } else {
+                    if transferFilter != .active {
+                        Button("选择") {
+                            model.queueSelection = nil
+                            model.queueHoverSelection = nil
+                            isSelectingTransfers = true
                         }
+                        .disabled(visibleIDs.isEmpty)
+                    }
+                    Menu("清理…") {
+                        Button("清除失败（\(failureIDs.count)）") { pendingTransferDeletionIDs = failureIDs }
+                            .disabled(failureIDs.isEmpty)
+                        Button("清除历史（\(historyIDs.count)）") { pendingTransferDeletionIDs = historyIDs }
+                            .disabled(historyIDs.isEmpty)
+                        Button("全部已结束（\(historyIDs.union(failureIDs).count)）") {
+                            pendingTransferDeletionIDs = historyIDs.union(failureIDs)
+                        }
+                        .disabled(historyIDs.isEmpty && failureIDs.isEmpty)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("只清除已结束的普通记录；进行中、未完成计划和待核对记录不会清除")
+                    .disabled(historyIDs.isEmpty && failureIDs.isEmpty)
                 }
             }
+            .font(.system(size: 11, weight: .medium))
+            .buttonStyle(.plain)
 
             HStack(spacing: 2) {
                 ForEach(TransferHistoryFilter.allCases) { filter in
@@ -616,8 +654,39 @@ struct ContentView: View {
                 RoundedRectangle(cornerRadius: 9)
                     .stroke(Brand.tabPillBorder, lineWidth: 0.8)
             }
+            if transferFilter != .active, queue.count(for: .active) > 0 {
+                Button {
+                    resetTransferSelection()
+                    model.queueSelection = nil
+                    model.queueHoverSelection = nil
+                    transferFilter = .active
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.circle")
+                        Text("正在发送 \(queue.rows(in: .sending).count) · 等待 \(queue.rows(in: .waiting).count)")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看进行中的任务")
+            }
         }
         .padding(.horizontal, Brand.pageInset)
+    }
+
+    private func clearableIDs(_ queue: TransferQueuePresentation, groups: [TransferQueuePresentation.Group]) -> Set<UUID> {
+        Set(groups.flatMap { queue.rows(in: $0) }.compactMap { row -> UUID? in
+            guard case let .transfer(record) = row, model.canClearTransfer(record) else { return nil }
+            return record.id
+        })
+    }
+
+    private func resetTransferSelection() {
+        selectedTransferIDs = []
+        isSelectingTransfers = false
     }
 
     private func historyFilterButton(_ filter: TransferHistoryFilter, count: Int) -> some View {
@@ -625,6 +694,7 @@ struct ContentView: View {
         let isHovered = hoveredTransferFilter == filter
         return Button {
             guard transferFilter != filter else { return }
+            resetTransferSelection()
             model.queueHoverSelection = nil
             model.queueSelection = nil
             withAnimation(reduceMotion ? nil : Brand.Motion.page) {
@@ -632,7 +702,7 @@ struct ContentView: View {
             }
         } label: {
             HStack(spacing: 5) {
-                Text(filter.title)
+                Text(filter.title).lineLimit(1)
                 Text(count, format: .number)
                     .monospacedDigit()
                     .foregroundStyle(filter == .failed && count > 0 ? Brand.danger : .secondary)
@@ -724,25 +794,25 @@ struct ContentView: View {
                 sendNow: { model.sendScheduledNow(plan) },
                 reschedule: { model.rescheduleScheduled(plan, to: $0) },
                 cancel: { model.cancelScheduled(plan) },
-                onHoverChange: { updateQueueHoverSelection(.scheduled(plan.id), hovering: $0) }
+                onHoverChange: { if !isSelectingTransfers { updateQueueHoverSelection(.scheduled(plan.id), hovering: $0) } }
             )
+            .disabled(isSelectingTransfers)
         }
     }
 
     private var transferEmptyTitle: String {
         switch transferFilter {
-        case .waiting: "没有等待发送的任务"
+        case .active: "没有进行中的任务"
         case .failed: "没有失败或需要处理的任务"
-        case .all: "暂无发送任务"
+        case .history: "暂无发送历史"
         }
     }
 
     private var transferEmptySubtitle: String {
         switch transferFilter {
-        case .waiting: "排队、等待微信和定时任务会在这里显示"
+        case .active: "上传、排队、等待微信和定时任务会在这里显示"
         case .failed: "未发送成功的任务及原因会在这里显示"
-        case .all:
-            model.isReady ? "选择文件后可立即发送或设置延时" : "延时计划可先创建，发送时需登录"
+        case .history: "已完成和已取消的记录会在这里显示"
         }
     }
 
@@ -760,8 +830,20 @@ struct ContentView: View {
 
     private func transferItem(_ transfer: TransferRecord) -> some View {
         HStack(alignment: .center, spacing: 9) {
+            if isSelectingTransfers {
+                Button {
+                    if selectedTransferIDs.contains(transfer.id) { selectedTransferIDs.remove(transfer.id) }
+                    else { selectedTransferIDs.insert(transfer.id) }
+                } label: {
+                    Image(systemName: selectedTransferIDs.contains(transfer.id) ? "checkmark.square.fill" : "square")
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.canClearTransfer(transfer))
+                .accessibilityLabel("选择记录")
+                .accessibilityValue(selectedTransferIDs.contains(transfer.id) ? "已选" : "未选")
+            }
             FilePreviewHitTarget {
-                model.previewQueueItem(.transfer(transfer.id))
+                if !isSelectingTransfers { model.previewQueueItem(.transfer(transfer.id)) }
             } content: {
                 FileThumbnailView(
                     url: transfer.fileURL,
@@ -774,35 +856,39 @@ struct ContentView: View {
             }
 
             Button {
-                model.queueSelection = .transfer(transfer.id)
+                if isSelectingTransfers {
+                    guard model.canClearTransfer(transfer) else { return }
+                    if selectedTransferIDs.contains(transfer.id) { selectedTransferIDs.remove(transfer.id) }
+                    else { selectedTransferIDs.insert(transfer.id) }
+                } else { model.queueSelection = .transfer(transfer.id) }
             } label: {
                 transferText(transfer)
             }
             .buttonStyle(.plain)
             .simultaneousGesture(
                 TapGesture(count: 2).onEnded {
-                    model.revealTransfer(transfer)
+                    if !isSelectingTransfers { model.revealTransfer(transfer) }
                 }
             )
 
-            transferRowActions(transfer)
+            transferRowActions(transfer).disabled(isSelectingTransfers)
         }
         .padding(.vertical, 7)
         .padding(.horizontal, 6)
         .modifier(QueueRowHighlight(isSelected: model.queueSelection == .transfer(transfer.id)) {
-            updateQueueHoverSelection(.transfer(transfer.id), hovering: $0)
+            if !isSelectingTransfers { updateQueueHoverSelection(.transfer(transfer.id), hovering: $0) }
         })
         .contextMenu {
-            if transfer.isTerminal {
+            if !isSelectingTransfers && model.canClearTransfer(transfer) {
                 Button("删除记录…", role: .destructive) {
-                    pendingTransferDeletionID = transfer.id
+                    pendingTransferDeletionIDs = [transfer.id]
                 }
             }
         }
         .help(
             displayedFailureMessage(transfer)
                 ?? transfer.message
-                ?? (transfer.isTerminal
+                ?? (model.canClearTransfer(transfer)
                     ? "点缩略图预览，连按文件名在 Finder 中显示；右键可删除记录"
                     : "点缩略图预览，连按文件名在 Finder 中显示")
         )
@@ -822,8 +908,7 @@ struct ContentView: View {
                 .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
                 .help("取消发送")
                 .accessibilityLabel("取消发送")
-            } else if transfer.status == .failed, transfer.scheduledPlanID == nil,
-                      transfer.uncertainDelivery != true {
+            } else if transfer.canRetry {
                 let retried = model.wasRetried(transfer)
                 Button { model.retry(transfer) } label: {
                     Image(systemName: retried ? "checkmark" : "arrow.clockwise")
@@ -832,6 +917,22 @@ struct ContentView: View {
                 .disabled(retried)
                 .help(retried ? "已发起重试" : "重新发送")
                 .accessibilityLabel(retried ? "已发起重试" : "重新发送")
+            }
+            if model.canClearTransfer(transfer) && !isSelectingTransfers {
+                Button { pendingTransferDeletionIDs = [transfer.id] } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+                .help("删除发送记录")
+                .accessibilityLabel("删除发送记录")
+            } else if transfer.uncertainDelivery == true && !isSelectingTransfers
+                        && model.canClearTransfer(transfer, acknowledgingUncertainty: true) {
+                Button { pendingUncertainDismissalID = transfer.id } label: {
+                    Image(systemName: "checkmark.shield")
+                }
+                .buttonStyle(PanelActionStyle(role: .quiet, iconOnly: true))
+                .help("在微信核对后移除记录")
+                .accessibilityLabel("核对后删除记录")
             }
         }
         .fixedSize(horizontal: true, vertical: false)

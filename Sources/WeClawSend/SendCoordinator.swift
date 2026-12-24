@@ -27,10 +27,17 @@ enum MCPSendMode: String, Decodable, Sendable {
     case basket, direct
 }
 
+struct SendValidationError: LocalizedError {
+    let underlying: Error
+    var errorDescription: String? { underlying.localizedDescription }
+}
+
 struct SendRequest: Codable, Sendable {
     let filePath: String
     let fileName: String?
     var mcpMode: MCPSendMode? = nil
+    var retryParentID: UUID? = nil // Internal only; not decoded from the external API.
+    var trackedTransferID: UUID? = nil
 
     enum CodingKeys: String, CodingKey {
         case filePath = "file_path"
@@ -370,7 +377,13 @@ actor SendCoordinator {
     }
 
     private func send(_ request: SendRequest, scheduled: ScheduledDelivery?) async throws -> SendResult {
-        var validated = try validate(request)
+        var validated: ValidatedSend
+        do { validated = try validate(request) }
+        catch {
+            if request.trackedTransferID != nil { throw SendValidationError(underlying: error) }
+            throw error
+        }
+        validated.record.retryParentID = request.retryParentID
         validated.record.scheduledPlanID = scheduled?.planID
         let send = validated
         queueDepth += 1
@@ -681,6 +694,7 @@ actor SendCoordinator {
         }
         let outgoingFileName = AppSettings.outgoingFileName(resolvedFileName)
         let record = TransferRecord(
+            transferID: request.trackedTransferID ?? UUID(),
             path: fileURL.path,
             fileName: outgoingFileName,
             byteCount: byteCount,

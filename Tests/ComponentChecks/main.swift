@@ -3887,31 +3887,83 @@ do {
                                      source: "test", idempotencyKey: nil, status: .needsAttention)
     let records = [lastFailure, cancelled, lateQueue, oldFailure, earlyQueue, uploading, submitWait, contextWait]
     let queue = TransferQueuePresentation(transfers: records, plans: [scheduledPlan, earlyPlan, attention])
-    precondition(TransferQueuePresentation.Filter.all.groups == [.failed, .waiting, .sending, .history])
-    precondition(queue.count(for: .all) == 11)
-    precondition(queue.count(for: .waiting) == 6)
+    precondition(TransferQueuePresentation.Filter.active.groups == [.sending, .waiting])
+    precondition(queue.count(for: .active) == 7)
+    precondition(queue.count(for: .history) == 1)
     precondition(queue.count(for: .failed) == 3)
-    precondition(queue.rows(in: .failed).map(\.id) == [.transfer(lastFailure.id), .transfer(oldFailure.id), .plan(attention.id)])
+    precondition(queue.rows(in: .failed).map(\.id) == [.transfer(lastFailure.id), .transfer(oldFailure.id)])
+    precondition(queue.rows(in: .attention).map(\.id) == [.plan(attention.id)])
     precondition(queue.rows(in: .waiting).map(\.id) == [.transfer(contextWait.id), .transfer(submitWait.id),
                   .transfer(earlyQueue.id), .transfer(lateQueue.id), .plan(earlyPlan.id), .plan(scheduledPlan.id)])
     precondition(queue.rows(in: .sending).map(\.id) == [.transfer(uploading.id)])
     precondition(queue.rows(in: .history).map(\.id) == [.transfer(cancelled.id)])
     let failedEntries = queue.listEntries(for: .failed)
     precondition(failedEntries.map(\.id) == [.header(.failed), .row(.transfer(lastFailure.id)),
-                                             .row(.transfer(oldFailure.id)), .row(.plan(attention.id))])
-    precondition(queue.listEntries(for: .all).count == queue.count(for: .all) + 4)
-    precondition(Set(queue.listEntries(for: .all).map(\.id)).count == 15)
+                                             .row(.transfer(oldFailure.id)), .header(.attention), .row(.plan(attention.id))])
+    precondition(queue.listEntries(for: .active).count == queue.count(for: .active) + 2)
+    precondition(Set(queue.listEntries(for: .active).map(\.id)).count == 9)
     let visibleDividers = failedEntries.compactMap { entry -> Bool? in
         guard case let .row(_, showsDivider) = entry else { return nil }
         return showsDivider
     }
-    precondition(visibleDividers == [true, true, false])
+    precondition(visibleDividers == [true, false, false])
     precondition(TransferQueuePresentation(transfers: [cancelled], plans: []).listEntries(for: .failed).isEmpty)
     let cancellations = (0..<30).map { record(.failed, Double($0), message: "已取消") }
     let history = TransferRecord.retainedHistory(cancellations + records, limitPerOutcome: 20)
     precondition(history.count == 22)
     precondition(Array(history.suffix(2)) == [lastFailure, oldFailure])
-    precondition(TransferQueuePresentation(transfers: [], plans: []).count(for: .all) == 0)
+    precondition(TransferQueuePresentation(transfers: [], plans: []).count(for: .active) == 0)
+    // Large failure backlog must not occupy the active tab.
+    let backlog = (0..<30).map { record(.failed, Double($0), message: "网络错误") }
+    let crowded = TransferQueuePresentation(transfers: backlog + [uploading, earlyQueue], plans: [])
+    precondition(crowded.count(for: .active) == 2)
+    precondition(crowded.count(for: .failed) == 30)
+    precondition(crowded.listEntries(for: .active).first?.id == .header(.sending))
+    precondition(!cancelled.canRetry && oldFailure.canRetry)
+    var unknown = oldFailure
+    unknown.uncertainDelivery = true
+    precondition(!unknown.canRetry)
+    precondition(TransferRecord.retainedHistory(backlog + [unknown], limitPerOutcome: 20).contains(unknown))
+    var planChild = record(.failed, 20, message: "发送不明")
+    planChild.scheduledPlanID = attention.id
+    planChild.uncertainDelivery = true
+    let unresolved = TransferQueuePresentation(transfers: [planChild], plans: [attention])
+    precondition(unresolved.count(for: .failed) == 1)
+    precondition(unresolved.rows(in: .attention).map(\.id) == [.plan(attention.id)])
+    precondition(TransferQueuePresentation(transfers: [planChild], plans: []).count(for: .failed) == 1)
+    let noIDs: Set<UUID> = []
+    precondition(oldFailure.canClear(pendingRetryIDs: noIDs, activePlanIDs: noIDs, plansLoaded: true))
+    precondition(!uploading.canClear(pendingRetryIDs: noIDs, activePlanIDs: noIDs, plansLoaded: true))
+    precondition(!oldFailure.canClear(pendingRetryIDs: [oldFailure.id], activePlanIDs: noIDs, plansLoaded: true))
+    precondition(!unknown.canClear(pendingRetryIDs: noIDs, activePlanIDs: noIDs, plansLoaded: true))
+    precondition(unknown.canClear(pendingRetryIDs: noIDs, activePlanIDs: noIDs, plansLoaded: true, acknowledgingUncertainty: true))
+    precondition(!planChild.canClear(pendingRetryIDs: noIDs, activePlanIDs: [attention.id], plansLoaded: true, acknowledgingUncertainty: true))
+    precondition(!planChild.canClear(pendingRetryIDs: noIDs, activePlanIDs: noIDs, plansLoaded: false, acknowledgingUncertainty: true))
+    var retry = record(.sent, 21)
+    retry.retryParentID = oldFailure.id
+    precondition(retry.supersedesFailure(oldFailure))
+    precondition(!retry.supersedesFailure(lastFailure)) // Identical path, unrelated job.
+    retry.status = .failed
+    precondition(retry.supersedesFailure(oldFailure))
+    retry.message = "发送已取消"
+    precondition(!retry.supersedesFailure(oldFailure))
+    retry.status = .sending
+    precondition(!retry.supersedesFailure(oldFailure))
+    if let bytes = try? JSONEncoder().encode(retry),
+       let decoded = try? JSONDecoder().decode(TransferRecord.self, from: bytes) {
+        precondition(decoded.retryParentID == oldFailure.id)
+    } else { preconditionFailure("retry lineage did not round trip") }
+    precondition(TransferRecord.retainedHistory(backlog + [oldFailure], limitPerOutcome: 20,
+                                                protectedFailureIDs: [oldFailure.id]).contains(oldFailure))
+    // Retry and pending IDs are local bookkeeping, not new wire fields.
+    let internalRequest = SendRequest(filePath: "/tmp/test.wav", fileName: "test.wav",
+                                      retryParentID: oldFailure.id, trackedTransferID: UUID())
+    if let payload = try? JSONEncoder().encode(internalRequest),
+       let dictionary = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
+       let decoded = try? JSONDecoder().decode(SendRequest.self, from: payload) {
+        precondition(Set(dictionary.keys) == ["file_path", "file_name"])
+        precondition(decoded.retryParentID == nil && decoded.trackedTransferID == nil)
+    } else { preconditionFailure("internal request identifiers leaked or failed to encode") }
 }
 
 precondition(NSImage(systemSymbolName: "clock", accessibilityDescription: nil) != nil)
