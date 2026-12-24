@@ -34,6 +34,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Prepare static website
+        id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -59,6 +60,11 @@ jobs:
               def version: ltrimstr("v") | split(".") | map(tonumber);
               ($latest | version) >= ($required | version)
             ' >/dev/null || {
+              if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+                echo "::notice::Waiting for stable release $required_tag (current $latest_tag); production unchanged."
+                echo "ready=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
               echo "::error::Website requires $required_tag, but latest stable release is $latest_tag; production unchanged."
               exit 1
             }
@@ -149,7 +155,10 @@ jobs:
             cp "_site/downloads/$app_archive" _site/downloads/WeClaw-Send-macOS26.zip
           fi
 
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
       - name: Deploy to Cloudflare Pages
+        if: steps.prepare.outputs.ready == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -161,6 +170,7 @@ jobs:
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify Pages Functions
+        if: steps.prepare.outputs.ready == 'true'
         run: |
           healthy=false
           for _ in {1..10}; do

@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -33,7 +32,7 @@ jobs:
             *) print -u2 "未知发布通道：$app_channel"; exit 1 ;;
           esac
 
-          if [[ "$GITHUB_REF_TYPE" != "tag" || "$GITHUB_REF_NAME" != "$expected_tag" ]]; then
+          if [[ "$GITHUB_REF_NAME" != "$expected_tag" ]]; then
             print -u2 "标签与 App 版本不一致：expected=$expected_tag actual=$GITHUB_REF_NAME"
             exit 1
           fi
