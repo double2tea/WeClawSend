@@ -548,11 +548,11 @@ final class AppModel: ObservableObject {
     }
 
     var sendingTransferCount: Int {
-        recentTransfers.count { $0.status == .sending }
+        recentTransfers.count { $0.status == .sending && !$0.isWaitingToSend }
     }
 
     var queuedTransferCount: Int {
-        recentTransfers.count { $0.status == .queued }
+        recentTransfers.count { $0.isWaitingToSend }
     }
 
     var displayedScheduledSends: [ScheduledSendPlan] {
@@ -572,9 +572,9 @@ final class AppModel: ObservableObject {
 
     var menuBarActivity: MenuBarActivity {
         MenuBarActivity.make(
-            sendingProgresses: recentTransfers.filter { $0.status == .sending }.map(\.uploadFraction),
+            sendingProgresses: recentTransfers.filter { $0.status == .sending && !$0.isWaitingToSend }.map(\.uploadFraction),
             queuedCount: queuedTransferCount,
-            scheduledCount: scheduledSendCount
+            scheduledCount: displayedScheduledSends.filter { $0.status == .scheduled }.count
         )
     }
 
@@ -1591,6 +1591,9 @@ final class AppModel: ObservableObject {
         guard !requests.isEmpty else {
             throw ScheduledSendError.invalidRequest("没有可加入待发送的文件")
         }
+        let paths = requests.map { URL(fileURLWithPath: $0.filePath).standardizedFileURL.path }
+        paths.forEach { beginPendingSend($0) }
+        defer { paths.forEach { finishPendingSend($0) } }
         let creation = try await runtime.coordinator.createScheduledSend(
             requests: requests,
             scheduledAt: scheduledAt,
@@ -1643,9 +1646,12 @@ final class AppModel: ObservableObject {
         _ selection: PendingSendSelection,
         afterDelay seconds: Int
     ) {
+        let paths = selection.urls.map { $0.standardizedFileURL.path }
+        paths.forEach { beginPendingSend($0) }
         pendingSendSelection = nil
         Task { [weak self] in
             guard let self else { return }
+            defer { paths.forEach { finishPendingSend($0) } }
             do {
                 _ = try await schedule(urls: selection.urls, afterDelay: seconds)
             } catch {
@@ -1687,8 +1693,7 @@ final class AppModel: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let cancelled = try await runtime.coordinator.cancelScheduledSend(id: plan.id)
-                cancelled.items.forEach { FileBasketArchiver.cleanup($0.fileURL) }
+                _ = try await runtime.coordinator.cancelScheduledSend(id: plan.id)
                 showTransientNotice("已取消发送计划")
             } catch {
                 presentedError = error.localizedDescription
@@ -1724,6 +1729,8 @@ final class AppModel: ObservableObject {
         guard weChatStatus.isOnline else { return .loginRequired }
 
         let urls = basket.urls
+        archiveBuildCount += 1
+        defer { archiveBuildCount -= 1 }
         let archive: FileBasketArchiveArtifact
         do {
             archive = try await Task.detached(priority: .userInitiated) {
@@ -1787,6 +1794,8 @@ final class AppModel: ObservableObject {
         }
         guard !basket.items.isEmpty else { return .empty }
 
+        archiveBuildCount += 1
+        defer { archiveBuildCount -= 1 }
         let archive: FileBasketArchiveArtifact
         do {
             let urls = basket.urls
@@ -1816,23 +1825,64 @@ final class AppModel: ObservableObject {
     }
 
     private var pendingEnqueuePaths: [String: Int] = [:]
+    private var pendingTransferPaths: [UUID: String] = [:]
+    private var deferredArchiveCleanupPaths: Set<String> = []
+    private var archiveBuildCount = 0
+
+    private func beginPendingSend(_ path: String) {
+        pendingEnqueuePaths[path, default: 0] += 1
+    }
+
+    private func finishPendingSend(_ path: String) {
+        if let count = pendingEnqueuePaths[path], count > 1 {
+            pendingEnqueuePaths[path] = count - 1
+        } else {
+            pendingEnqueuePaths.removeValue(forKey: path)
+            if deferredArchiveCleanupPaths.remove(path) != nil {
+                cleanupUnreferencedSendArchive(URL(fileURLWithPath: path))
+            }
+        }
+    }
+
+    private func trackSend(_ request: SendRequest) -> SendRequest {
+        var tracked = request
+        let id = UUID()
+        let path = URL(fileURLWithPath: request.filePath).standardizedFileURL.path
+        tracked.trackedTransferID = id
+        pendingTransferPaths[id] = path
+        beginPendingSend(path)
+        return tracked
+    }
+
+    private func releaseTrackedSend(_ id: UUID) {
+        if let path = pendingTransferPaths.removeValue(forKey: id) { finishPendingSend(path) }
+    }
+
+    private func submitTrackedSend(_ request: SendRequest) async throws -> SendResult {
+        do {
+            return try await runtime.coordinator.send(request)
+        } catch {
+            // A validation rejection occurs before any lifecycle event. Other errors
+            // have a terminal event which owns the pending lease.
+            if error is SendValidationError, let id = request.trackedTransferID {
+                releaseTrackedSend(id)
+            }
+            throw error
+        }
+    }
 
     private func enqueue(_ requests: [SendRequest]) {
-        for request in requests {
-            let path = URL(fileURLWithPath: request.filePath).standardizedFileURL.path
-            pendingEnqueuePaths[path, default: 0] += 1
+        for originalRequest in requests {
+            let request = trackSend(originalRequest)
             Task { [weak self] in
                 guard let self else { return }
-                defer {
-                    if let count = pendingEnqueuePaths[path], count > 1 {
-                        pendingEnqueuePaths[path] = count - 1
-                    } else {
-                        pendingEnqueuePaths.removeValue(forKey: path)
-                    }
-                }
                 do {
-                    _ = try await runtime.coordinator.send(request)
+                    _ = try await submitTrackedSend(request)
                 } catch {
+                    if error is SendValidationError, let parentID = request.retryParentID {
+                        retriedTransferIDs.remove(parentID)
+                        objectWillChange.send()
+                    }
                     if !isSendCancellation(error) {
                         presentedError = sendFailureMessage(error)
                     }
@@ -1913,8 +1963,7 @@ final class AppModel: ObservableObject {
     }
 
     func retry(_ transfer: TransferRecord) {
-        guard transfer.status == .failed, transfer.scheduledPlanID == nil,
-              transfer.uncertainDelivery != true else { return }
+        guard transfer.canRetry, recentTransfers.contains(where: { $0.id == transfer.id }) else { return }
         guard weChatStatus.isOnline else {
             openSettings(.connection)
             showTransientNotice("请先登录微信后再重新发送")
@@ -1922,22 +1971,31 @@ final class AppModel: ObservableObject {
         }
         guard retriedTransferIDs.insert(transfer.id).inserted else { return }
         objectWillChange.send()
-        enqueue([SendRequest(filePath: transfer.path, fileName: transfer.fileName)])
+        enqueue([SendRequest(filePath: transfer.path, fileName: transfer.fileName, retryParentID: transfer.id)])
     }
 
     func wasRetried(_ transfer: TransferRecord) -> Bool {
         retriedTransferIDs.contains(transfer.id)
     }
 
-    func clearTransfers(ids: Set<UUID>) {
+    func canClearTransfer(_ record: TransferRecord, acknowledgingUncertainty: Bool = false) -> Bool {
+        let activePlanIDs = Set(scheduledSends.filter {
+            [.scheduled, .sending, .needsAttention].contains($0.status)
+        }.map(\.id))
+        return record.canClear(pendingRetryIDs: retriedTransferIDs, activePlanIDs: activePlanIDs,
+                               plansLoaded: hasLoadedScheduledSends, acknowledgingUncertainty: acknowledgingUncertainty)
+    }
+
+    func clearTransfers(ids: Set<UUID>, acknowledgingUncertainty: Bool = false) {
         guard !ids.isEmpty else { return }
-        let removedRecords = recentTransfers.filter { ids.contains($0.id) && $0.isTerminal }
-        recentTransfers.removeAll { ids.contains($0.id) && $0.isTerminal }
+        let removedRecords = recentTransfers.filter { ids.contains($0.id) && canClearTransfer($0, acknowledgingUncertainty: acknowledgingUncertainty) }
+        let removedIDs = Set(removedRecords.map(\.id))
+        recentTransfers.removeAll { removedIDs.contains($0.id) }
         removedRecords.forEach {
             cleanupUnreferencedSendArchive($0.fileURL)
             cleanupManagedBasketArtifactIfUnreferenced($0.fileURL)
         }
-        retriedTransferIDs.subtract(ids)
+        retriedTransferIDs.subtract(removedIDs)
         pruneQueueSelection()
         persistTransfers()
     }
@@ -2116,13 +2174,14 @@ final class AppModel: ObservableObject {
             filePath: record.filePath,
             fileName: AppSettings.outgoingFileName(record.fileName)
         )
+        let trackedRequest = trackSend(request)
         Task { [weak self, runtime] in
             guard let self else {
                 await runtime.fileIntakeArbiter.release(claim)
                 return
             }
             do {
-                _ = try await runtime.coordinator.send(request)
+                _ = try await submitTrackedSend(trackedRequest)
                 folderWatchStore.updateRecord(id: record.id, status: .sent, message: "发送完成")
                 await runtime.fileIntakeArbiter.complete(claim)
             } catch {
@@ -2414,7 +2473,9 @@ final class AppModel: ObservableObject {
                 $0.isRegularFile == true && $0.isSymbolicLink != true
             }) == true else { throw BackendError.rejected("请选择一个本机普通文件") }
         }
-        let fileURL = URL(fileURLWithPath: request.filePath)
+        let fileURL = URL(fileURLWithPath: request.filePath).standardizedFileURL
+        beginPendingSend(fileURL.path)
+        defer { finishPendingSend(fileURL.path) }
         let decision = await runtime.fileIntakeArbiter.claim(
             fileURL: fileURL,
             source: .localAPI
@@ -2437,7 +2498,7 @@ final class AppModel: ObservableObject {
                 if request.mcpMode == .direct, !mcpAllowDirectSend {
                     throw BackendError.rejected("MCP 直发已关闭")
                 }
-                outcome = .sent(try await runtime.coordinator.send(request))
+                outcome = .sent(try await submitTrackedSend(trackSend(request)))
             } else {
                 outcome = try addLocalAPIFileToBasket(request)
             }
@@ -2541,10 +2602,13 @@ final class AppModel: ObservableObject {
                     }
                 case let .completed(record):
                     insertTransfer(record)
-                    if FileBasketArchiver.cleanup(record.fileURL) {
-                        recentTransfers.removeAll {
-                            $0.id != record.id && $0.status == .failed && $0.path == record.path
-                        }
+                    retireRetryParent(for: record)
+                    let path = record.fileURL.standardizedFileURL.path
+                    releaseTrackedSend(record.id)
+                    if pendingEnqueuePaths[path] != nil {
+                        deferredArchiveCleanupPaths.insert(path)
+                    } else {
+                        cleanupUnreferencedSendArchive(record.fileURL)
                     }
                     persistTransfers()
                     if resolveContextRefresh(for: record.id) {
@@ -2553,6 +2617,8 @@ final class AppModel: ObservableObject {
                     noteSendResultForNotification(success: true, record: record)
                 case let .failed(record):
                     insertTransfer(record)
+                    retireRetryParent(for: record)
+                    releaseTrackedSend(record.id)
                     persistTransfers()
                     resolveContextRefresh(for: record.id)
                     if !record.isCancelled { noteSendResultForNotification(success: false, record: record) }
@@ -2589,18 +2655,23 @@ final class AppModel: ObservableObject {
             let plans = await coordinator.scheduledPlans()
             guard let self else { return }
             scheduledSends = plans
-            hasLoadedScheduledSends = true
             pruneQueueSelection()
-            let preservedArchives = recentTransfers
-                .filter { $0.status == .failed }
-                .map(\.fileURL)
-                + plans
-                    .filter { $0.status != .sent && $0.status != .cancelled }
-                    .flatMap { $0.items.map(\.fileURL) }
-            FileBasketArchiver.cleanupOrphans(preserving: preservedArchives)
-
             if let error = await coordinator.scheduledPersistenceFailure() {
+                hasLoadedScheduledSends = false
                 presentedError = "无法读取发送计划：\(error)"
+            } else {
+                hasLoadedScheduledSends = true
+                let preservedArchives = recentTransfers
+                    .filter { $0.status != .sent }
+                    .map(\.fileURL)
+                    + pendingEnqueuePaths.keys.map { URL(fileURLWithPath: $0) }
+                    + (pendingSendSelection?.urls ?? [])
+                    + fileBaskets.baskets.flatMap { $0.items.map { URL(fileURLWithPath: $0.path) } }
+                    + scheduledSends.filter { $0.status != .sent && $0.status != .cancelled }
+                        .flatMap { $0.items.map(\.fileURL) }
+                if archiveBuildCount == 0 {
+                    FileBasketArchiver.cleanupOrphans(preserving: preservedArchives)
+                }
             }
 
             for await event in coordinator.scheduledEvents {
@@ -2610,7 +2681,7 @@ final class AppModel: ObservableObject {
                     upsertScheduledSend(plan)
                     if plan.status == .sent || plan.status == .cancelled {
                         plan.items.forEach { item in
-                            FileBasketArchiver.cleanup(item.fileURL)
+                            cleanupUnreferencedSendArchive(item.fileURL)
                             cleanupManagedBasketArtifactIfUnreferenced(item.fileURL)
                         }
                     }
@@ -2634,10 +2705,17 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    private func retireRetryParent(for record: TransferRecord) {
+        guard let parentID = record.retryParentID else { return }
+        recentTransfers.removeAll { record.supersedesFailure($0) }
+        retriedTransferIDs.remove(parentID)
+        pruneQueueSelection()
+    }
+
     private func insertTransfer(_ record: TransferRecord) {
         recentTransfers.removeAll { $0.id == record.id }
         recentTransfers.insert(record, at: 0)
-        let retainedIDs = Set(TransferRecord.retainedHistory(recentTransfers, limitPerOutcome: Self.maxHistoryPerOutcome).map(\.id))
+        let retainedIDs = Set(TransferRecord.retainedHistory(recentTransfers, limitPerOutcome: Self.maxHistoryPerOutcome, protectedFailureIDs: retriedTransferIDs).map(\.id))
         var removedArtifactURLs: [URL] = []
         recentTransfers.removeAll { transfer in
             guard transfer.isTerminal, !retainedIDs.contains(transfer.id) else { return false }
@@ -2758,7 +2836,7 @@ final class AppModel: ObservableObject {
     }
 
     private func persistTransfers() {
-        let finished = TransferRecord.retainedHistory(recentTransfers, limitPerOutcome: Self.maxHistoryPerOutcome)
+        let finished = TransferRecord.retainedHistory(recentTransfers, limitPerOutcome: Self.maxHistoryPerOutcome, protectedFailureIDs: retriedTransferIDs)
         guard let data = try? JSONEncoder().encode(finished) else { return }
         UserDefaults.standard.set(data, forKey: recentTransfersKey)
         UserDefaults.standard.removeObject(forKey: legacyRecentTransferKey)
@@ -2767,9 +2845,11 @@ final class AppModel: ObservableObject {
     private func cleanupUnreferencedSendArchive(_ url: URL) {
         let path = url.standardizedFileURL.path
         guard hasLoadedScheduledSends, pendingEnqueuePaths[path] == nil,
+              !(pendingSendSelection?.urls.contains { $0.standardizedFileURL.path == path } ?? false),
               !recentTransfers.contains(where: { $0.status != .sent && $0.fileURL.standardizedFileURL.path == path }),
+              !fileBaskets.baskets.contains(where: { basket in basket.items.contains { URL(fileURLWithPath: $0.path).standardizedFileURL.path == path } }),
               !scheduledSends.contains(where: { plan in
-                  (plan.status == .scheduled || plan.status == .sending || plan.status == .needsAttention)
+                  plan.status != .sent && plan.status != .cancelled
                       && plan.items.contains { $0.fileURL.standardizedFileURL.path == path }
               }) else { return }
         FileBasketArchiver.cleanup(url)
@@ -2781,18 +2861,19 @@ final class AppModel: ObservableObject {
         guard isManagedText || isManagedImage else { return }
         let path = url.standardizedFileURL.path
         let isInBasket = fileBaskets.baskets.contains { basket in
-            basket.items.contains { $0.path == path }
+            basket.items.contains { URL(fileURLWithPath: $0.path).standardizedFileURL.path == path }
         }
         let isScheduled = scheduledSends.contains { plan in
             switch plan.status {
-            case .scheduled, .sending, .needsAttention:
-                plan.items.contains { $0.filePath == path }
-            case .sent, .cancelled, .failed:
+            case .scheduled, .sending, .needsAttention, .failed:
+                plan.items.contains { $0.fileURL.standardizedFileURL.path == path }
+            case .sent, .cancelled:
                 false
             }
         }
-        let isInTransferHistory = recentTransfers.contains { $0.path == path }
-        guard !isInBasket, !isScheduled, !isInTransferHistory else { return }
+        let isInTransferHistory = recentTransfers.contains { $0.fileURL.standardizedFileURL.path == path }
+        guard hasLoadedScheduledSends, pendingEnqueuePaths[path] == nil,
+              !(pendingSendSelection?.urls.contains { $0.standardizedFileURL.path == path } ?? false), !isInBasket, !isScheduled, !isInTransferHistory else { return }
         if isManagedText {
             _ = BasketTextClipStore.deleteIfManaged(url)
         } else {

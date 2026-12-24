@@ -20,6 +20,7 @@ struct TransferRecord: Codable, Equatable, Sendable {
     var sentBytes: Int64?
     var scheduledPlanID: UUID? = nil
     var uncertainDelivery: Bool? = nil
+    var retryParentID: UUID? = nil
 
     var fileURL: URL { URL(fileURLWithPath: path) }
     var id: UUID { transferID }
@@ -40,18 +41,36 @@ struct TransferRecord: Codable, Equatable, Sendable {
             || message.contains("Swift.CancellationError")
     }
 
+    var canRetry: Bool { status == .failed && !isCancelled && uncertainDelivery != true && scheduledPlanID == nil }
+
+    func canClear(pendingRetryIDs: Set<UUID>, activePlanIDs: Set<UUID>,
+                  plansLoaded: Bool, acknowledgingUncertainty: Bool = false) -> Bool {
+        guard isTerminal, (uncertainDelivery != true || acknowledgingUncertainty),
+              !pendingRetryIDs.contains(id) else { return false }
+        if let planID = scheduledPlanID {
+            return plansLoaded && !activePlanIDs.contains(planID)
+        }
+        return true
+    }
+
+    func supersedesFailure(_ record: Self) -> Bool {
+        isTerminal && !isCancelled && retryParentID == record.id && record.canRetry
+    }
+
     var isWaitingToSend: Bool {
         status == .queued
             || (status == .sending && (stage == .waitingToSend || stage == .waitingForContext))
     }
 
-    static func retainedHistory(_ records: [Self], limitPerOutcome: Int) -> [Self] {
+    static func retainedHistory(_ records: [Self], limitPerOutcome: Int, protectedFailureIDs: Set<UUID> = []) -> [Self] {
         var sent = 0, failed = 0, cancelled = 0
         return records.filter { record in
             switch record.status {
             case .sent:
                 sent += 1
                 return sent <= limitPerOutcome
+            case .failed where record.uncertainDelivery == true || protectedFailureIDs.contains(record.id):
+                return true // Unresolved delivery is evidence, not disposable history.
             case .failed where record.isCancelled:
                 cancelled += 1
                 return cancelled <= limitPerOutcome
@@ -101,6 +120,7 @@ struct TransferRecord: Codable, Equatable, Sendable {
         case sentBytes
         case scheduledPlanID
         case uncertainDelivery
+        case retryParentID
     }
 
     init(from decoder: any Decoder) throws {
@@ -117,6 +137,7 @@ struct TransferRecord: Codable, Equatable, Sendable {
         sentBytes = try container.decodeIfPresent(Int64.self, forKey: .sentBytes)
         scheduledPlanID = try container.decodeIfPresent(UUID.self, forKey: .scheduledPlanID)
         uncertainDelivery = try container.decodeIfPresent(Bool.self, forKey: .uncertainDelivery)
+        retryParentID = try container.decodeIfPresent(UUID.self, forKey: .retryParentID)
     }
 }
 
